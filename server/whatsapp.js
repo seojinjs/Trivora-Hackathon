@@ -67,11 +67,11 @@ export async function whatsappStatus(organizationId, userId) {
   return {
     configured: whatsappConfigured() && await whatsappOrganizationEligible(organizationId),
     connected: active,
-    displayPhoneNumber: active ? connection.displayPhoneNumber : null,
-    verifiedName: active ? connection.verifiedName : null,
     chatReady: /^\d{8,15}$/.test(digits),
     linked: Boolean(active && link?.senderHash),
-    connectedAt: active ? connection.connectedAt : null
+    linkedName: active && link?.senderHash ? link.profileName || null : null,
+    linkedNumber: active && link?.senderHash ? link.maskedNumber || null : null,
+    linkedAt: active && link?.senderHash ? link.linkedAt || null : null
   };
 }
 
@@ -171,7 +171,7 @@ async function importMedia(connection, sender, member, message, saveSource) {
 }
 
 const recent = (sources, count = 3) => [...sources].sort((a, b) => String(b.uploadedAt || b.date || '').localeCompare(String(a.uploadedAt || a.date || ''))).slice(0, count);
-async function replyToMessage(phoneNumberId, message, saveSource) {
+async function replyToMessage(phoneNumberId, message, saveSource, profileName = '') {
   if (!/^\d{6,20}$/.test(message.from || '')) return;
   const connection = await getWhatsAppByPhoneId(phoneNumberId);
   if (!connection || !await whatsappOrganizationEligible(connection.organizationId)) { console.info('WhatsApp message ignored: Business number is not attached to this workspace.'); return; }
@@ -182,7 +182,7 @@ async function replyToMessage(phoneNumberId, message, saveSource) {
   const code = /^LINK\s+([A-F0-9]{5}-?[A-F0-9]{5})$/i.exec(body)?.[1]?.replace('-', '').toUpperCase();
   if (code) {
     const formatted = `${code.slice(0, 5)}-${code.slice(5)}`;
-    if (await claimWhatsAppLink(phoneNumberId, digest(formatted), senderHash)) {
+    if (await claimWhatsAppLink(phoneNumberId, digest(formatted), senderHash, { maskedNumber: `•••• ${sender.slice(-4)}`, profileName })) {
       console.info('WhatsApp staff number linked.');
       await sendText(connection, sender, 'Your WhatsApp chat is linked to your KNOT staff account. Ask a question, send a file, or type /help.');
     } else console.info('WhatsApp link code rejected: invalid, expired, or already used.');
@@ -253,7 +253,8 @@ export async function processWhatsAppWebhook(payload, saveSource) {
     for (const message of change.value?.messages || []) {
       if (!/^wamid\.[A-Za-z0-9_+=/.-]{10,250}$/.test(message.id || '')) continue;
       if (!await markWhatsAppMessage(digest(message.id))) continue;
-      await replyToMessage(phoneNumberId, message, saveSource);
+      const profileName = change.value?.contacts?.find(contact => contact.wa_id === message.from)?.profile?.name || '';
+      await replyToMessage(phoneNumberId, message, saveSource, profileName);
     }
   }
 }

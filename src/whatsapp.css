@@ -12,6 +12,7 @@
 .whatsapp-connection small{font-size:11px;color:var(--muted)}
 .whatsapp-connection-state{flex:none;font-size:10px;font-weight:700;color:var(--ink)}
 .whatsapp-description{margin:16px 0 13px}
+.whatsapp-content>.whatsapp-description:first-child{margin-top:0}
 .whatsapp-main-action{min-width:160px}
 .whatsapp-link{display:grid;gap:6px;margin-top:15px;padding:14px;border:1px solid var(--line);border-radius:9px;background:var(--surface-soft)}
 .whatsapp-link span,.whatsapp-link small{font-size:11px;color:var(--muted)}

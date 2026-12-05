@@ -137,13 +137,15 @@ export async function updateWhatsAppLink(organizationId, userId, codeHash, expir
     link.expiresAt = expiresAt;
   });
 }
-export async function claimWhatsAppLink(phoneNumberId, codeHash, senderHash) {
+export async function claimWhatsAppLink(phoneNumberId, codeHash, senderHash, details = {}) {
   return change(state => {
     const connection = state.whatsapp.find(item => item.phoneNumberId === phoneNumberId);
     if (!connection) return false;
     const link = state.whatsappLinks.find(item => item.organizationId === connection.organizationId && item.codeHash === codeHash && item.expiresAt >= Date.now());
     if (!link || state.whatsappLinks.some(item => item.organizationId === connection.organizationId && item.userId !== link.userId && item.senderHash === senderHash)) return false;
     link.senderHash = senderHash;
+    link.maskedNumber = String(details.maskedNumber || '').slice(0, 30);
+    link.profileName = String(details.profileName || '').trim().slice(0, 80);
     link.codeHash = null;
     link.expiresAt = null;
     link.linkedAt = new Date().toISOString();
@@ -157,6 +159,10 @@ export async function unlinkWhatsAppSender(phoneNumberId, senderHash) {
     if (!link) return false;
     link.senderHash = null;
     link.linkedAt = null;
+    link.maskedNumber = null;
+    link.profileName = null;
+    link.codeHash = null;
+    link.expiresAt = null;
     return true;
   });
 }
