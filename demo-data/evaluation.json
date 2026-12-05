@@ -1,0 +1,25 @@
+{
+  "dataset": "Project Echo fictional organizational memory demo",
+  "version": 1,
+  "documents": 9,
+  "scenarios": [
+    {
+      "name": "Login latency and cache safety",
+      "question": "Why did Atlas choose session caching, and what should Orion test before adopting it?",
+      "supporting_files": ["02-atlas-login-incident.md", "03-vega-session-retrospective.md", "05-orion-current-issue.md"],
+      "expected_facts": ["repeated database session reads", "Atlas staging P95 of 180 ms", "role-change and logout invalidation"]
+    },
+    {
+      "name": "Decision history",
+      "question": "Did Orion decide to add a cache during its October 23 meeting?",
+      "supporting_files": ["04-orion-architecture-meeting.md", "06-orion-login-decision.md"],
+      "expected_facts": ["no final cache decision on October 23", "cache approved on October 29"]
+    },
+    {
+      "name": "Safe inventory retries",
+      "question": "Has another team dealt with duplicate inventory imports after a timeout?",
+      "supporting_files": ["07-meridian-import-incident.md", "08-beacon-import-issue.md"],
+      "expected_facts": ["Meridian used idempotency keys", "Beacon had a similar retry issue"]
+    }
+  ]
+}

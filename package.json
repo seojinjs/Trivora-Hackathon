@@ -1,0 +1,22 @@
+{
+  "name": "project-echo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node server/index.js",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "check": "node --check server/index.js && node --check server/adaption.js && node --check server/memory.js && node --check server/auth.js && node --check server/google-meet.js",
+    "test": "node tests/demo-data.test.js && node tests/google-meet.test.js && node tests/api.test.js"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^4.10.38",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "vite": "^6.1.0"
+  }
+}

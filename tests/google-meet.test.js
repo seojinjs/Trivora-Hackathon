@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const temp = await mkdtemp(path.join(os.tmpdir(), 'echo-meet-test-'));
+process.env.ECHO_AUTH_PATH = path.join(temp, 'auth.json');
+process.env.GOOGLE_CLIENT_ID = 'test-client';
+process.env.GOOGLE_CLIENT_SECRET = 'test-secret';
+process.env.GOOGLE_TOKEN_SECRET = 'test-encryption-key-for-local-test';
+const { authorizationUrl, completeAuthorization, syncGoogleMeet } = await import('../server/google-meet.js');
+const { register, addStaff, getGoogle, setGoogle, googleAccounts, googleConnectionCount } = await import('../server/auth.js');
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (input) => {
+  const url = new URL(input);
+  let data;
+  if (url.hostname === 'oauth2.googleapis.com') data = { access_token: 'short-lived-token', refresh_token: 'private-refresh-token' };
+  else if (url.pathname === '/v2/conferenceRecords') data = { conferenceRecords: [{ name: 'conferenceRecords/c1', startTime: '2026-11-30T09:00:00Z', endTime: '2026-11-30T09:30:00Z' }] };
+  else if (url.pathname === '/v2/conferenceRecords/c1/transcripts') data = { transcripts: [{ name: 'conferenceRecords/c1/transcripts/t1', docsDestination: { document: 'doc-1' } }] };
+  else if (url.pathname === '/v2/conferenceRecords/c1/transcripts/t1/entries') data = { transcriptEntries: [{ participant: 'Speaker A', startTime: '2026-11-30T09:01:00Z', text: 'We decided to review the launch checklist and assign the follow-up to the operations team.' }] };
+  else if (url.pathname === '/v2/conferenceRecords/c1/smartNotes') data = { smartNotes: [{ name: 'conferenceRecords/c1/smartNotes/n1', docsDestination: { document: 'doc-2' } }] };
+  else if (url.pathname === '/drive/v3/files') data = { files: [{ id: 'doc-1', name: 'Organizer meeting - Transcript', createdTime: '2026-11-30T09:35:00Z' }, { id: 'doc-3', name: 'Another meeting - Notes', createdTime: '2026-12-01T08:35:00Z' }, { id: 'doc-2', name: 'Shared meeting - Transcript', createdTime: '2026-12-01T09:35:00Z' }] };
+  else if (url.pathname === '/drive/v3/files/doc-1') data = { id: 'doc-1', name: 'Organizer meeting - Transcript', mimeType: 'application/vnd.google-apps.document', createdTime: '2026-11-30T09:35:00Z' };
+  else if (url.pathname === '/drive/v3/files/doc-2') data = { id: 'doc-2', name: 'Organizer meeting - Notes', mimeType: 'application/vnd.google-apps.document', createdTime: '2026-12-01T09:35:00Z' };
+  else if (url.pathname === '/drive/v3/files/doc-2/export') return new Response('We discussed the release and agreed that Sam will test the launch checklist tomorrow.', { status: 200 });
+  else if (url.pathname === '/drive/v3/files/doc-3/export') return new Response(JSON.stringify({ error: { message: 'The user has not granted the app read access to the file.' } }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+  else throw new Error(`Unexpected Google request: ${url}`);
+  return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
+};
+
+try {
+  const url = new URL(authorizationUrl('org-1', 'user-1'));
+  assert.match(url.searchParams.get('scope'), /meetings.space.readonly/);
+  assert.match(url.searchParams.get('scope'), /drive.meet.readonly/);
+  await completeAuthorization(url.searchParams.get('state'), 'test-code');
+  assert.doesNotMatch(await readFile(process.env.ECHO_AUTH_PATH, 'utf8'), /private-refresh-token/);
+  const seen = new Set(); const saved = [];
+  const first = await syncGoogleMeet('org-1', 'user-1', seen, async source => saved.push(source));
+  assert.equal(first.imported, 2);
+  assert.equal(first.conferences, 1);
+  assert.equal(first.smartNotes, 1);
+  assert.equal(first.driveDocuments, 3);
+  assert.equal(first.failedExports, 1);
+  assert.equal(saved.length, 2);
+  assert.equal(saved[0].organizationId, 'org-1');
+  assert.match(saved[0].text, /review the launch checklist/);
+  assert.equal((await syncGoogleMeet('org-1', 'user-1', seen, async source => saved.push(source))).imported, 0);
+  const wider = new URL(authorizationUrl('org-1', 'user-1', true));
+  await completeAuthorization(wider.searchParams.get('state'), 'test-code');
+  assert.ok((await getGoogle('org-1', 'user-1')).meetListingRefreshToken);
+  assert.equal((await syncGoogleMeet('org-1', 'user-1', seen, async source => saved.push(source))).imported, 0);
+  const fullUrl = new URL(authorizationUrl('org-2', 'user-2', true));
+  assert.match(fullUrl.searchParams.get('scope'), /auth\/drive\.readonly/);
+  await completeAuthorization(fullUrl.searchParams.get('state'), 'test-code');
+  const full = await syncGoogleMeet('org-2', 'user-2', new Set(), async () => true);
+  assert.equal(full.imported, 2);
+  assert.equal(full.driveDocuments, 2);
+  const admin = await register({ organization: 'Legacy team', name: 'Owner', email: 'owner@legacy.test', password: 'strong-password-123' });
+  const state = JSON.parse(await readFile(process.env.ECHO_AUTH_PATH, 'utf8'));
+  state.google.push({ organizationId: admin.organization.id, refreshToken: 'legacy-encrypted-token' });
+  await writeFile(process.env.ECHO_AUTH_PATH, JSON.stringify(state));
+  assert.equal((await getGoogle(admin.organization.id, admin.user.id)).userId, admin.user.id);
+  assert.ok((await googleAccounts()).some(item => item.userId === admin.user.id));
+  const staff = await addStaff(admin.organization.id, { name: 'Sam', email: 'sam@legacy.test', password: 'staff-password-123' });
+  await setGoogle(admin.organization.id, staff.id, { refreshToken: 'staff-encrypted-token' });
+  assert.equal(await googleConnectionCount(admin.organization.id), 2);
+  assert.notEqual((await getGoogle(admin.organization.id, staff.id)).refreshToken, (await getGoogle(admin.organization.id, admin.user.id)).refreshToken);
+  console.log('Google Meet connector test passed: OAuth, encrypted token, Meet and shared Drive transcripts, deduplication.');
+} finally {
+  globalThis.fetch = originalFetch;
+  await rm(temp, { recursive: true, force: true });
+}
