@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { answerFromEvidence } from './adaption.js';
 import { claimWhatsAppLink, getWhatsApp, getWhatsAppByPhoneId, getWhatsAppLink, getWhatsAppLinkBySender, markWhatsAppMessage, setWhatsApp, unlinkWhatsAppSender, updateWhatsAppLink } from './auth.js';
 import { readMemory, retrieve } from './memory.js';
@@ -7,31 +7,21 @@ const apiVersion = () => /^v\d+\.\d+$/.test(process.env.WHATSAPP_GRAPH_VERSION |
 const questionWindows = new Map();
 const appSecret = () => process.env.WHATSAPP_APP_SECRET || '';
 const tokenSecret = () => process.env.WHATSAPP_TOKEN_SECRET || '';
+const phoneNumberId = () => process.env.WHATSAPP_PHONE_NUMBER_ID || '';
+const accessToken = () => process.env.WHATSAPP_ACCESS_TOKEN || '';
 const key = () => createHash('sha256').update(tokenSecret()).digest();
 const digest = value => createHmac('sha256', key()).update(value).digest('hex');
 const errorWithStatus = (message, status = 400) => Object.assign(new Error(message), { status });
 
 export function whatsappConfigured() {
-  return Boolean(appSecret() && process.env.WHATSAPP_VERIFY_TOKEN && tokenSecret().length >= 32);
+  return Boolean(appSecret() && process.env.WHATSAPP_VERIFY_TOKEN && tokenSecret().length >= 32 && /^\d{5,30}$/.test(phoneNumberId()) && accessToken().length >= 20);
 }
 function requireConfigured() {
-  if (!whatsappConfigured()) throw errorWithStatus('Set WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN, and a 32-character WHATSAPP_TOKEN_SECRET on the server.', 503);
+  if (!whatsappConfigured()) throw errorWithStatus('Set the WhatsApp server environment variables before connecting.', 503);
 }
 function safeEqual(left, right) {
   const a = Buffer.from(String(left)); const b = Buffer.from(String(right));
   return a.length === b.length && timingSafeEqual(a, b);
-}
-function seal(value) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key(), iv);
-  const ciphertext = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-  return [iv, cipher.getAuthTag(), ciphertext].map(part => part.toString('base64url')).join('.');
-}
-function unseal(value) {
-  const [iv, tag, ciphertext] = String(value).split('.').map(part => Buffer.from(part, 'base64url'));
-  const decipher = createDecipheriv('aes-256-gcm', key(), iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
 function graphUrl(phoneNumberId, suffix = '') {
   return `https://graph.facebook.com/${apiVersion()}/${phoneNumberId}${suffix}`;
@@ -50,29 +40,27 @@ async function graphRequest(url, token, method = 'GET', body) {
 
 export async function whatsappStatus(organizationId, userId) {
   const [connection, link] = await Promise.all([getWhatsApp(organizationId), getWhatsAppLink(organizationId, userId)]);
+  const active = connection?.phoneNumberId === phoneNumberId();
   return {
     configured: whatsappConfigured(),
-    connected: Boolean(connection),
-    phoneNumberId: connection?.phoneNumberId || null,
-    displayPhoneNumber: connection?.displayPhoneNumber || null,
-    verifiedName: connection?.verifiedName || null,
-    linked: Boolean(connection && link?.senderHash),
-    connectedAt: connection?.connectedAt || null
+    connected: active,
+    phoneNumberId: active ? connection.phoneNumberId : null,
+    displayPhoneNumber: active ? connection.displayPhoneNumber : null,
+    verifiedName: active ? connection.verifiedName : null,
+    linked: Boolean(active && link?.senderHash),
+    connectedAt: active ? connection.connectedAt : null
   };
 }
 
-export async function connectWhatsApp(organizationId, userId, input) {
+export async function connectWhatsApp(organizationId, userId) {
   requireConfigured();
-  const phoneNumberId = String(input.phoneNumberId || '').trim();
-  const accessToken = String(input.accessToken || '').trim();
-  if (!/^\d{5,30}$/.test(phoneNumberId) || accessToken.length < 20 || accessToken.length > 2000) throw errorWithStatus('Enter a valid Meta Phone Number ID and access token.');
-  const metadata = await graphRequest(`${graphUrl(phoneNumberId)}?fields=id,display_phone_number,verified_name`, accessToken);
-  if (String(metadata.id) !== phoneNumberId) throw errorWithStatus('Meta returned a different Phone Number ID.', 502);
+  const id = phoneNumberId();
+  const metadata = await graphRequest(`${graphUrl(id)}?fields=id,display_phone_number,verified_name`, accessToken());
+  if (String(metadata.id) !== id) throw errorWithStatus('Meta returned a different Phone Number ID.', 502);
   await setWhatsApp(organizationId, userId, {
-    phoneNumberId,
+    phoneNumberId: id,
     displayPhoneNumber: String(metadata.display_phone_number || '').slice(0, 40),
     verifiedName: String(metadata.verified_name || '').slice(0, 100),
-    encryptedToken: seal(accessToken),
     connectedAt: new Date().toISOString()
   });
   return whatsappStatus(organizationId, userId);
@@ -85,6 +73,7 @@ export async function disconnectWhatsApp(organizationId, userId) {
 
 export async function createWhatsAppLinkCode(organizationId, userId) {
   requireConfigured();
+  if ((await getWhatsApp(organizationId))?.phoneNumberId !== phoneNumberId()) throw errorWithStatus('An admin must connect the configured WhatsApp Business number first.');
   const raw = randomBytes(5).toString('hex').toUpperCase();
   const code = `${raw.slice(0, 5)}-${raw.slice(5)}`;
   await updateWhatsAppLink(organizationId, userId, digest(code), Date.now() + 10 * 60 * 1000);
@@ -98,7 +87,8 @@ export function verifyWhatsAppSignature(body, signature) {
 }
 
 async function sendText(connection, recipient, text) {
-  await graphRequest(graphUrl(connection.phoneNumberId, '/messages'), unseal(connection.encryptedToken), 'POST', {
+  if (connection.phoneNumberId !== phoneNumberId()) throw errorWithStatus('WhatsApp Phone Number ID changed on the server. Reconnect this workspace.', 503);
+  await graphRequest(graphUrl(connection.phoneNumberId, '/messages'), accessToken(), 'POST', {
     messaging_product: 'whatsapp', recipient_type: 'individual', to: recipient, type: 'text', text: { preview_url: false, body: text.slice(0, 3900) }
   });
 }

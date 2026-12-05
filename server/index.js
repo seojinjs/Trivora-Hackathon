@@ -112,7 +112,7 @@ async function handleApi(request, response, url) {
   if (request.method === 'GET' && url.pathname === '/api/google/drive/files') return json(response, 200, await listGoogleDriveFiles(actor.organization.id, actor.user.id, { folder: url.searchParams.get('folder'), search: url.searchParams.get('search'), pageToken: url.searchParams.get('pageToken') }));
   if (request.method === 'POST' && url.pathname === '/api/google/drive/import') return json(response, 200, await importGoogleDriveFiles(actor.organization.id, actor.user.id, (await bodyJson(request)).fileIds, saveMeetSource));
   if (request.method === 'GET' && url.pathname === '/api/whatsapp/status') return json(response, 200, await whatsappStatus(actor.organization.id, actor.user.id));
-  if (request.method === 'POST' && url.pathname === '/api/whatsapp/connect') { requireAdmin(actor); return json(response, 200, await connectWhatsApp(actor.organization.id, actor.user.id, await bodyJson(request))); }
+  if (request.method === 'POST' && url.pathname === '/api/whatsapp/connect') { requireAdmin(actor); return json(response, 200, await connectWhatsApp(actor.organization.id, actor.user.id)); }
   if (request.method === 'POST' && url.pathname === '/api/whatsapp/link-code') return json(response, 200, await createWhatsAppLinkCode(actor.organization.id, actor.user.id));
   if (request.method === 'POST' && url.pathname === '/api/whatsapp/disconnect') { requireAdmin(actor); return json(response, 200, await disconnectWhatsApp(actor.organization.id, actor.user.id)); }
   if (request.method === 'GET' && url.pathname === '/api/status') return json(response, 200, { aiConfigured: Boolean(process.env.ADAPTION_API_KEY), model: process.env.ADAPTION_MODEL || 'gemma-4-31b-it' });

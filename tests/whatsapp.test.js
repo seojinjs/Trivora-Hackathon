@@ -6,11 +6,12 @@ import path from 'node:path';
 
 const temp = await mkdtemp(path.join(os.tmpdir(), 'knot-whatsapp-test-'));
 const previousFetch = globalThis.fetch;
-const saved = Object.fromEntries(['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'ECHO_AUTH_PATH', 'ECHO_STORAGE_PATH', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_TOKEN_SECRET', 'ADAPTION_API_KEY', 'ADAPTION_API_URL'].map(key => [key, process.env[key]]));
+const saved = Object.fromEntries(['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'ECHO_AUTH_PATH', 'ECHO_STORAGE_PATH', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_TOKEN_SECRET', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'ADAPTION_API_KEY', 'ADAPTION_API_URL'].map(key => [key, process.env[key]]));
 Object.assign(process.env, {
   SUPABASE_URL: '', SUPABASE_SECRET_KEY: '',
   ECHO_AUTH_PATH: path.join(temp, 'auth.json'), ECHO_STORAGE_PATH: path.join(temp, 'memory.json'),
   WHATSAPP_APP_SECRET: 'test-meta-app-secret', WHATSAPP_VERIFY_TOKEN: 'test-verify-token', WHATSAPP_TOKEN_SECRET: 'test-whatsapp-token-secret-at-least-32-chars',
+  WHATSAPP_PHONE_NUMBER_ID: '12345678901', WHATSAPP_ACCESS_TOKEN: 'test-system-user-access-token-123456789',
   ADAPTION_API_KEY: 'test-model-key', ADAPTION_API_URL: 'https://adaption.test/api/v1/responses'
 });
 const outbound = [];
@@ -34,7 +35,7 @@ try {
   const staff = await addStaff(owner.organization.id, { name: 'Staff', email: 'staff@team-a.test', password: 'secure-password-789' });
   const secondStaff = await addStaff(owner.organization.id, { name: 'Second', email: 'second@team-a.test', password: 'secure-password-234' });
   const other = await register({ organization: 'Team B', name: 'Other', email: 'owner@team-b.test', password: 'secure-password-456' });
-  const connection = await connectWhatsApp(owner.organization.id, owner.user.id, { phoneNumberId: '12345678901', accessToken: 'test-system-user-access-token-123456789' });
+  const connection = await connectWhatsApp(owner.organization.id, owner.user.id);
   assert.equal(connection.connected, true);
   assert.equal(connection.linked, false);
   assert.doesNotMatch(await readFile(process.env.ECHO_AUTH_PATH, 'utf8'), /test-system-user-access-token-123456789/);
@@ -81,7 +82,7 @@ try {
   assert.equal((await whatsappStatus(owner.organization.id, secondStaff.id)).linked, true);
   await disconnectWhatsApp(owner.organization.id, owner.user.id);
   assert.equal((await whatsappStatus(owner.organization.id, owner.user.id)).connected, false);
-  console.log('WhatsApp connector test passed: encrypted token, signed webhook, one-time linking, deduplication, AI citations, and organization isolation.');
+  console.log('WhatsApp connector test passed: server-only token, signed webhook, one-time linking, deduplication, AI citations, and organization isolation.');
 } finally {
   globalThis.fetch = previousFetch;
   for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
