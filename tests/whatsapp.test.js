@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const temp = await mkdtemp(path.join(os.tmpdir(), 'knot-whatsapp-test-'));
 const previousFetch = globalThis.fetch;
-const saved = Object.fromEntries(['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'ECHO_AUTH_PATH', 'ECHO_STORAGE_PATH', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_TOKEN_SECRET', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'ADAPTION_API_KEY', 'ADAPTION_API_URL'].map(key => [key, process.env[key]]));
+const saved = Object.fromEntries(['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'ECHO_AUTH_PATH', 'ECHO_STORAGE_PATH', 'WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_TOKEN_SECRET', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_ORGANIZATION_ID', 'ADAPTION_API_KEY', 'ADAPTION_API_URL'].map(key => [key, process.env[key]]));
 Object.assign(process.env, {
   SUPABASE_URL: '', SUPABASE_SECRET_KEY: '',
   ECHO_AUTH_PATH: path.join(temp, 'auth.json'), ECHO_STORAGE_PATH: path.join(temp, 'memory.json'),
@@ -30,16 +30,21 @@ globalThis.fetch = async (input, options = {}) => {
 try {
   const { addStaff, register } = await import('../server/auth.js');
   const { mutateMemory } = await import('../server/memory.js');
-  const { connectWhatsApp, createWhatsAppLinkCode, disconnectWhatsApp, handleWhatsAppWebhook, processWhatsAppWebhook, verifyWhatsAppSignature, whatsappStatus } = await import('../server/whatsapp.js');
+  const { createWhatsAppLinkCode, handleWhatsAppWebhook, processWhatsAppWebhook, verifyWhatsAppSignature, whatsappStatus } = await import('../server/whatsapp.js');
   const owner = await register({ organization: 'Team A', name: 'Owner', email: 'owner@team-a.test', password: 'secure-password-123' });
   const staff = await addStaff(owner.organization.id, { name: 'Staff', email: 'staff@team-a.test', password: 'secure-password-789' });
   const secondStaff = await addStaff(owner.organization.id, { name: 'Second', email: 'second@team-a.test', password: 'secure-password-234' });
   const other = await register({ organization: 'Team B', name: 'Other', email: 'owner@team-b.test', password: 'secure-password-456' });
-  const connection = await connectWhatsApp(owner.organization.id, owner.user.id);
+  process.env.WHATSAPP_ORGANIZATION_ID = owner.organization.id;
+  const connection = await whatsappStatus(owner.organization.id, owner.user.id);
   assert.equal(connection.connected, true);
   assert.equal(connection.linked, false);
+  assert.equal(connection.chatReady, true);
+  assert.equal((await whatsappStatus(other.organization.id, other.user.id)).connected, false);
   assert.doesNotMatch(await readFile(process.env.ECHO_AUTH_PATH, 'utf8'), /test-system-user-access-token-123456789/);
-  const { code } = await createWhatsAppLinkCode(owner.organization.id, staff.id);
+  const { code, url } = await createWhatsAppLinkCode(owner.organization.id, staff.id);
+  assert.equal(url, `https://wa.me/15551000000?text=${encodeURIComponent(`LINK ${code}`)}`);
+  await assert.rejects(createWhatsAppLinkCode(other.organization.id, other.user.id), /not configured for this workspace/);
   const payload = (id, from, body) => ({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: '12345678901' }, messages: [{ id, from, type: 'text', text: { body } }] } }] }] });
   const signed = Buffer.from(JSON.stringify(payload('wamid.AAAAAAAAAAAA', '15551234567', `LINK ${code}`)));
   const signature = `sha256=${createHmac('sha256', process.env.WHATSAPP_APP_SECRET).update(signed).digest('hex')}`;
@@ -80,9 +85,8 @@ try {
   await processWhatsAppWebhook(payload('wamid.FFFFFFFFFFFF', '15551234567', 'UNLINK'));
   assert.equal((await whatsappStatus(owner.organization.id, staff.id)).linked, false);
   assert.equal((await whatsappStatus(owner.organization.id, secondStaff.id)).linked, true);
-  await disconnectWhatsApp(owner.organization.id, owner.user.id);
-  assert.equal((await whatsappStatus(owner.organization.id, owner.user.id)).connected, false);
-  console.log('WhatsApp connector test passed: server-only token, signed webhook, one-time linking, deduplication, AI citations, and organization isolation.');
+  assert.equal((await whatsappStatus(owner.organization.id, owner.user.id)).connected, true);
+  console.log('WhatsApp connector test passed: automatic setup, personal chat links, server-only token, signed webhook, one-time linking, AI citations, and organization isolation.');
 } finally {
   globalThis.fetch = previousFetch;
   for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;

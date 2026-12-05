@@ -2,14 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { api } from './api.js';
 import './whatsapp.css';
 
-export default function WhatsAppView({ isAdmin }) {
+export default function WhatsAppView() {
   const [status, setStatus] = useState(null);
   const [linkCode, setLinkCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  useEffect(() => { api('/whatsapp/status').then(setStatus).catch(issue => setError(issue.message)); }, []);
+  useEffect(() => {
+    api('/whatsapp/status').then(setStatus).catch(issue => setError(issue.message));
+  }, []);
   useEffect(() => {
     if (!linkCode || !status?.connected) return;
     const timer = setInterval(() => {
@@ -17,44 +19,42 @@ export default function WhatsAppView({ isAdmin }) {
         setStatus(next);
         if (next.linked) {
           setLinkCode('');
-          setNotice('Your personal WhatsApp chat is linked. You can ask questions there now.');
+          setNotice('Your WhatsApp number is linked to your KNOT account.');
         }
       }).catch(() => {});
     }, 5000);
     return () => clearInterval(timer);
   }, [linkCode, status?.connected]);
-  async function connect() {
+
+  async function linkNumber() {
+    const chatTab = window.open('about:blank', '_blank');
     setBusy(true); setError(''); setNotice('');
     try {
-      const result = await api('/whatsapp/connect', { method: 'POST' });
-      setStatus(result); setLinkCode(''); setNotice('Business number connected. Create a link code for your personal WhatsApp chat.');
-    } catch (issue) { setError(issue.message); }
-    finally { setBusy(false); }
-  }
-  async function generateCode() {
-    setBusy(true); setError(''); setNotice('');
-    try { const result = await api('/whatsapp/link-code', { method: 'POST' }); setLinkCode(result.code); setNotice('Send this code from your personal WhatsApp number within 10 minutes.'); }
-    catch (issue) { setError(issue.message); }
-    finally { setBusy(false); }
-  }
-  async function disconnect() {
-    setBusy(true); setError(''); setNotice('');
-    try { await api('/whatsapp/disconnect', { method: 'POST' }); setStatus(await api('/whatsapp/status')); setLinkCode(''); setNotice('WhatsApp disconnected.'); }
-    catch (issue) { setError(issue.message); }
-    finally { setBusy(false); }
+      const result = await api('/whatsapp/link-code', { method: 'POST' });
+      setLinkCode(result.code);
+      setNotice('WhatsApp will open with your link message ready. Tap Send there to finish linking.');
+      if (chatTab) {
+        chatTab.opener = null;
+        chatTab.location.replace(result.url);
+      } else {
+        window.location.assign(result.url);
+      }
+    } catch (issue) {
+      chatTab?.close();
+      setError(issue.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return <section className="panel whatsapp-card">
-    <div className="meet-card-heading"><div><h3>WhatsApp</h3><p>One team Business number, with a private chat link for each staff account.</p></div><span className={`meet-status ${status?.connected ? '' : 'inactive'}`}>{status?.connected ? 'Connected' : 'Not connected'}</span></div>
-    {status?.connected ? <>
-      <div className="whatsapp-number"><strong>{status.verifiedName || 'WhatsApp Business'}</strong><span>{status.displayPhoneNumber || `Phone Number ID ${status.phoneNumberId}`}</span><small>{status.linked ? 'Your personal chat is linked' : 'No personal chat linked yet'}</small></div>
-      <div className="meet-actions"><button className="button button-primary" type="button" disabled={busy} onClick={generateCode}>{busy ? 'Working…' : status.linked ? 'Link a different chat' : 'Create my link code'}</button>{isAdmin && <button className="button button-outline" type="button" disabled={busy} onClick={disconnect}>Disconnect team number</button>}</div>
-      {linkCode && <div className="whatsapp-link" role="status"><span>Send this message to the connected Business number</span><code>LINK {linkCode}</code><small>The code expires in 10 minutes and works once. This chat can then ask questions, send RECENT or DECISIONS, or send UNLINK.</small></div>}
-    </> : isAdmin ? <>
-      <p className="whatsapp-intro">Connect the WhatsApp Business number configured on your server. Each staff member can then link their own personal chat.</p>
-      <button className="button button-primary" type="button" onClick={connect} disabled={busy || !status?.configured}>{busy ? 'Connecting…' : 'Connect WhatsApp'}</button>
-      {status && !status.configured && <p className="workspace-message error">An administrator must configure the WhatsApp server environment before connecting.</p>}
-    </> : <p className="whatsapp-intro">A workspace admin needs to connect the team Business number before you can link your personal WhatsApp chat.</p>}
+    <div className="meet-card-heading"><div><h3>WhatsApp</h3><p>Link your own number to ask KNOT about your team's documents in chat.</p></div><span className={`meet-status ${status?.connected ? '' : 'inactive'}`}>{status?.connected ? 'Ready' : 'Unavailable'}</span></div>
+    {status?.connected && <>
+      <div className="whatsapp-number"><strong>{status.verifiedName || 'KNOT on WhatsApp'}</strong><span>{status.displayPhoneNumber}</span><small>{status.linked ? 'Your number is linked' : 'Your number is not linked yet'}</small></div>
+      <div className="meet-actions"><button className="button button-primary" type="button" disabled={busy || !status.chatReady} onClick={linkNumber}>{busy ? 'Opening WhatsApp...' : status.linked ? 'Link a different number' : 'Link my WhatsApp'}</button></div>
+      {linkCode && !status.linked && <div className="whatsapp-link" role="status"><span>Message prepared for WhatsApp</span><code>LINK {linkCode}</code><small>Tap Send in WhatsApp. This code expires in 10 minutes and works once.</small></div>}
+    </>}
+    {status && !status.configured && <p className="workspace-message error">WhatsApp has not been configured for this workspace on the server.</p>}
     {notice && <p className="workspace-message" role="status">{notice}</p>}
     {error && <p className="workspace-message error" role="alert">{error}</p>}
   </section>;

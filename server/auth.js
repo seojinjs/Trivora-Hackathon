@@ -91,10 +91,22 @@ export async function getGoogle(organizationId, userId) { const state = await re
 export async function setGoogle(organizationId, userId, connection) { return change(state => { state.google = state.google.filter(item => !(item.organizationId === organizationId && googleOwner(state, item) === userId)); if (connection) state.google.push({ ...connection, organizationId, userId }); }); }
 export async function googleAccounts() { const state = await read(); return state.google.map(item => ({ organizationId: item.organizationId, userId: googleOwner(state, item) })).filter(item => item.userId); }
 export async function googleConnectionCount(organizationId) { return (await googleAccounts()).filter(item => item.organizationId === organizationId).length; }
+export async function whatsappOrganizationEligible(organizationId) {
+  const state = await read();
+  if (!state.organizations.some(item => item.id === organizationId)) return false;
+  const configuredId = process.env.WHATSAPP_ORGANIZATION_ID;
+  return configuredId ? configuredId === organizationId : state.organizations.length === 1;
+}
 
 export async function getWhatsApp(organizationId) { return (await read()).whatsapp.find(item => item.organizationId === organizationId) || null; }
 export async function getWhatsAppByPhoneId(phoneNumberId) {
   return (await read()).whatsapp.find(item => item.phoneNumberId === phoneNumberId) || null;
+}
+export async function clearLegacyWhatsAppToken(organizationId) {
+  return change(state => {
+    const connection = state.whatsapp.find(item => item.organizationId === organizationId);
+    if (connection) delete connection.encryptedToken;
+  });
 }
 export async function getWhatsAppLink(organizationId, userId) {
   return (await read()).whatsappLinks.find(item => item.organizationId === organizationId && item.userId === userId) || null;

@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { answerFromEvidence } from './adaption.js';
-import { claimWhatsAppLink, getWhatsApp, getWhatsAppByPhoneId, getWhatsAppLink, getWhatsAppLinkBySender, markWhatsAppMessage, setWhatsApp, unlinkWhatsAppSender, updateWhatsAppLink } from './auth.js';
+import { claimWhatsAppLink, clearLegacyWhatsAppToken, getWhatsApp, getWhatsAppByPhoneId, getWhatsAppLink, getWhatsAppLinkBySender, markWhatsAppMessage, setWhatsApp, unlinkWhatsAppSender, updateWhatsAppLink, whatsappOrganizationEligible } from './auth.js';
 import { readMemory, retrieve } from './memory.js';
 
 const apiVersion = () => /^v\d+\.\d+$/.test(process.env.WHATSAPP_GRAPH_VERSION || '') ? process.env.WHATSAPP_GRAPH_VERSION : 'v27.0';
@@ -38,46 +38,51 @@ async function graphRequest(url, token, method = 'GET', body) {
   return data;
 }
 
-export async function whatsappStatus(organizationId, userId) {
-  const [connection, link] = await Promise.all([getWhatsApp(organizationId), getWhatsAppLink(organizationId, userId)]);
-  const active = connection?.phoneNumberId === phoneNumberId();
-  return {
-    configured: whatsappConfigured(),
-    connected: active,
-    phoneNumberId: active ? connection.phoneNumberId : null,
-    displayPhoneNumber: active ? connection.displayPhoneNumber : null,
-    verifiedName: active ? connection.verifiedName : null,
-    linked: Boolean(active && link?.senderHash),
-    connectedAt: active ? connection.connectedAt : null
-  };
-}
-
-export async function connectWhatsApp(organizationId, userId) {
-  requireConfigured();
+async function ensureWhatsAppConnection(organizationId) {
+  if (!whatsappConfigured() || !await whatsappOrganizationEligible(organizationId)) return null;
+  const existing = await getWhatsApp(organizationId);
+  if (existing?.phoneNumberId === phoneNumberId()) {
+    if (existing.encryptedToken) await clearLegacyWhatsAppToken(organizationId);
+    return existing;
+  }
   const id = phoneNumberId();
   const metadata = await graphRequest(`${graphUrl(id)}?fields=id,display_phone_number,verified_name`, accessToken());
   if (String(metadata.id) !== id) throw errorWithStatus('Meta returned a different Phone Number ID.', 502);
-  await setWhatsApp(organizationId, userId, {
+  await setWhatsApp(organizationId, null, {
     phoneNumberId: id,
     displayPhoneNumber: String(metadata.display_phone_number || '').slice(0, 40),
     verifiedName: String(metadata.verified_name || '').slice(0, 100),
     connectedAt: new Date().toISOString()
   });
-  return whatsappStatus(organizationId, userId);
+  return getWhatsApp(organizationId);
 }
 
-export async function disconnectWhatsApp(organizationId, userId) {
-  await setWhatsApp(organizationId, userId, null);
-  return { ok: true };
+export async function whatsappStatus(organizationId, userId) {
+  const connection = await ensureWhatsAppConnection(organizationId);
+  const link = await getWhatsAppLink(organizationId, userId);
+  const active = Boolean(connection);
+  const digits = String(connection?.displayPhoneNumber || '').replace(/\D/g, '');
+  return {
+    configured: whatsappConfigured() && await whatsappOrganizationEligible(organizationId),
+    connected: active,
+    displayPhoneNumber: active ? connection.displayPhoneNumber : null,
+    verifiedName: active ? connection.verifiedName : null,
+    chatReady: /^\d{8,15}$/.test(digits),
+    linked: Boolean(active && link?.senderHash),
+    connectedAt: active ? connection.connectedAt : null
+  };
 }
 
 export async function createWhatsAppLinkCode(organizationId, userId) {
   requireConfigured();
-  if ((await getWhatsApp(organizationId))?.phoneNumberId !== phoneNumberId()) throw errorWithStatus('An admin must connect the configured WhatsApp Business number first.');
+  const connection = await ensureWhatsAppConnection(organizationId);
+  if (!connection) throw errorWithStatus('WhatsApp is not configured for this workspace.');
+  const digits = String(connection.displayPhoneNumber || '').replace(/\D/g, '');
+  if (!/^\d{8,15}$/.test(digits)) throw errorWithStatus('Meta did not provide a usable Business phone number.');
   const raw = randomBytes(5).toString('hex').toUpperCase();
   const code = `${raw.slice(0, 5)}-${raw.slice(5)}`;
   await updateWhatsAppLink(organizationId, userId, digest(code), Date.now() + 10 * 60 * 1000);
-  return { code, expiresInSeconds: 600 };
+  return { code, url: `https://wa.me/${digits}?text=${encodeURIComponent(`LINK ${code}`)}`, expiresInSeconds: 600 };
 }
 
 export function verifyWhatsAppSignature(body, signature) {
@@ -97,7 +102,7 @@ const recent = (sources, count = 3) => [...sources].sort((a, b) => b.date.locale
 async function replyToMessage(phoneNumberId, message) {
   if (message.type !== 'text' || !/^\d{6,20}$/.test(message.from || '') || typeof message.text?.body !== 'string') return;
   const connection = await getWhatsAppByPhoneId(phoneNumberId);
-  if (!connection) return;
+  if (!connection || !await whatsappOrganizationEligible(connection.organizationId)) return;
   const sender = message.from;
   const senderHash = digest(`${phoneNumberId}:${sender}`);
   const body = message.text.body.trim().slice(0, 500);

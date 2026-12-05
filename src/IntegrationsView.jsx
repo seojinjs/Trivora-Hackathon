@@ -2,7 +2,7 @@ import React from 'react';
 import WhatsAppView from './WhatsAppView.jsx';
 import './integrations.css';
 
-export default function IntegrationsView({ aiConnected, meet, syncResult, busy, error, onSync, onDisconnect, onBrowse, isAdmin }) {
+export default function IntegrationsView({ aiConnected, meet, syncResult, busy, error, onSync, onDisconnect, onBrowse }) {
   const connected = Boolean(meet?.connected);
   const driveReady = connected && meet.fullDriveAccess;
   const connect = () => { window.location.href = '/api/google/connect'; };
@@ -22,7 +22,7 @@ export default function IntegrationsView({ aiConnected, meet, syncResult, busy, 
         {meet?.lastSyncAt && <p className="meet-detail">Meet last checked {new Date(meet.lastSyncAt).toLocaleString()}</p>}
         {syncResult && !syncResult.running && <div className="meet-sync-result" role="status"><strong>{syncResult.imported} new meeting document{syncResult.imported === 1 ? '' : 's'}</strong><span>{syncResult.conferences} meetings · {syncResult.meetTranscripts} transcripts · {syncResult.smartNotes || 0} smart notes · {syncResult.driveDocuments} Meet documents{syncResult.alreadyImported ? ` · ${syncResult.alreadyImported} already added` : ''}{syncResult.failedExports ? ` · ${syncResult.failedExports} could not be opened` : ''}</span></div>}
       </section>
-      <WhatsAppView isAdmin={isAdmin}/>
+      <WhatsAppView/>
     </div><aside className="info-box meet-explainer"><strong>What Google can access</strong>Google grants read-only access to your Drive. KNOT shows your files, then copies only the ones you select into the shared workspace. Google Meet transcripts and notes can be added automatically.</aside></div>
   </>;
 }

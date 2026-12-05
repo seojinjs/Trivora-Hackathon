@@ -6,7 +6,7 @@ import { AiConfigurationError, answerFromEvidence, assessDiscovery, extractKnowl
 import { addStaff, changePassword, getGoogle, googleAccounts, googleConnectionCount, listStaff, login, logout, register, sessionFromRequest, setGoogle } from './auth.js';
 import { authorizationUrl, completeAuthorization, googleConfigured, syncGoogleMeet } from './google-meet.js';
 import { importGoogleDriveFiles, listGoogleDriveFiles } from './google-drive.js';
-import { connectWhatsApp, createWhatsAppLinkCode, disconnectWhatsApp, handleWhatsAppWebhook, whatsappStatus } from './whatsapp.js';
+import { createWhatsAppLinkCode, handleWhatsAppWebhook, whatsappStatus } from './whatsapp.js';
 import { mutateMemory, readMemory, retrieve, splitText } from './memory.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -112,9 +112,7 @@ async function handleApi(request, response, url) {
   if (request.method === 'GET' && url.pathname === '/api/google/drive/files') return json(response, 200, await listGoogleDriveFiles(actor.organization.id, actor.user.id, { folder: url.searchParams.get('folder'), search: url.searchParams.get('search'), pageToken: url.searchParams.get('pageToken') }));
   if (request.method === 'POST' && url.pathname === '/api/google/drive/import') return json(response, 200, await importGoogleDriveFiles(actor.organization.id, actor.user.id, (await bodyJson(request)).fileIds, saveMeetSource));
   if (request.method === 'GET' && url.pathname === '/api/whatsapp/status') return json(response, 200, await whatsappStatus(actor.organization.id, actor.user.id));
-  if (request.method === 'POST' && url.pathname === '/api/whatsapp/connect') { requireAdmin(actor); return json(response, 200, await connectWhatsApp(actor.organization.id, actor.user.id)); }
   if (request.method === 'POST' && url.pathname === '/api/whatsapp/link-code') return json(response, 200, await createWhatsAppLinkCode(actor.organization.id, actor.user.id));
-  if (request.method === 'POST' && url.pathname === '/api/whatsapp/disconnect') { requireAdmin(actor); return json(response, 200, await disconnectWhatsApp(actor.organization.id, actor.user.id)); }
   if (request.method === 'GET' && url.pathname === '/api/status') return json(response, 200, { aiConfigured: Boolean(process.env.ADAPTION_API_KEY), model: process.env.ADAPTION_MODEL || 'gemma-4-31b-it' });
   if (request.method === 'GET' && url.pathname === '/api/memory') return json(response, 200, scoped(await readMemory(), actor.organization.id));
   if (request.method === 'POST' && url.pathname === '/api/sources') {
