@@ -20,11 +20,11 @@ function unseal(value) {
   const cipher = createDecipheriv('aes-256-gcm', key(), iv); cipher.setAuthTag(tag);
   return Buffer.concat([cipher.update(bytes), cipher.final()]).toString('utf8');
 }
-export function authorizationUrl(organizationId, userId, fullDrive = false) {
+export function authorizationUrl(organizationId, userId, fullDrive = false, returnTo = 'integrations') {
   if (!googleConfigured()) throw Object.assign(new Error('Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_TOKEN_SECRET in .env.local first.'), { status: 503 });
   const state = randomBytes(24).toString('base64url');
   const requestedScope = fullDrive ? `${scope} ${fullDriveScope}` : scope;
-  states.set(state, { organizationId, userId, requestedScope, expires: Date.now() + 10 * 60000 });
+  states.set(state, { organizationId, userId, requestedScope, returnTo: returnTo === 'drive' ? 'drive' : 'integrations', expires: Date.now() + 10 * 60000 });
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(), response_type: 'code', scope: requestedScope, access_type: 'offline', prompt: 'consent', state }).toString();
   return url.toString();
@@ -43,15 +43,21 @@ export async function completeAuthorization(state, code) {
   const previous = await getGoogle(pending.organizationId, pending.userId);
   const meetListingRefreshToken = pending.requestedScope.includes(fullDriveScope) ? previous?.meetListingRefreshToken || (previous?.scopes?.includes(driveScope) && !previous.scopes.includes(fullDriveScope) ? previous.refreshToken : null) : null;
   await setGoogle(pending.organizationId, pending.userId, { refreshToken: seal(data.refresh_token), meetListingRefreshToken, scopes: data.scope || pending.requestedScope, connectedAt: new Date().toISOString(), lastSyncAt: null, lastError: null });
-  return { organizationId: pending.organizationId, userId: pending.userId };
+  return { organizationId: pending.organizationId, userId: pending.userId, returnTo: pending.returnTo };
 }
 async function accessToken(organizationId, userId, meetListing = false) {
   const connection = await getGoogle(organizationId, userId);
-  if (!connection) throw Object.assign(new Error('Connect Google Meet first.'), { status: 400 });
+  if (!connection) throw Object.assign(new Error('Connect Google in Connected apps first.'), { status: 400 });
   const encrypted = meetListing ? connection.meetListingRefreshToken : connection.refreshToken;
   if (!encrypted) return null;
   const data = await tokenRequest({ refresh_token: unseal(encrypted), grant_type: 'refresh_token' });
   return data.access_token;
+}
+export async function driveAccessToken(organizationId, userId) {
+  const connection = await getGoogle(organizationId, userId);
+  if (!connection) throw Object.assign(new Error('Connect Google in Connected apps first.'), { status: 400 });
+  if (!connection.scopes?.split(/\s+/).includes(fullDriveScope)) throw Object.assign(new Error('Reconnect Google in Connected apps to enable Drive browsing.'), { status: 403 });
+  return accessToken(organizationId, userId);
 }
 async function getJson(path, token, params = {}) {
   const url = new URL(`https://meet.googleapis.com/v2/${path}`);
@@ -127,7 +133,7 @@ export async function syncGoogleMeet(organizationId, userId, existingKeys, saveS
       for (const note of notes) if (note.docsDestination?.document) knownMeetDocumentIds.add(note.docsDestination.document);
     }
     const connection = await getGoogle(organizationId, userId);
-    if (!connection?.scopes?.includes(driveScope)) result.driveNeedsReconnect = true;
+    if (!connection?.scopes?.includes(driveScope) && !connection?.scopes?.includes(fullDriveScope)) result.driveNeedsReconnect = true;
     else {
       try {
         const fullDriveAccess = connection.scopes.includes(fullDriveScope);

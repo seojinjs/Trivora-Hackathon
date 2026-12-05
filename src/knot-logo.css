@@ -1,0 +1,9 @@
+.knot-logo{display:flex;align-items:center;gap:11px;min-width:0}
+.knot-logo-mark{display:block;width:36px;height:36px;flex:none;filter:drop-shadow(0 3px 8px #54d9a52a)}
+.knot-logo-type{display:block;min-width:0}
+.knot-logo-type strong{display:block!important;color:#fff;font:800 26px/1 Manrope,sans-serif!important;letter-spacing:-2px!important;white-space:nowrap}
+.knot-logo-type strong span{color:#83dfbd}
+.knot-logo-type small{display:block;color:#91aeb5;font-size:9px;font-weight:800;letter-spacing:1.75px;white-space:nowrap;margin-top:6px}
+.knot-logo.auth .knot-logo-mark{width:46px;height:46px}
+.knot-logo.auth .knot-logo-type strong{font-size:34px!important;letter-spacing:-2.8px!important}
+.knot-logo.auth .knot-logo-type small{color:#b2d4cb;font-size:10px;letter-spacing:2.1px}

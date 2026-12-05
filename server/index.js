@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { AiConfigurationError, answerFromEvidence, assessDiscovery, extractKnowledge } from './adaption.js';
 import { addStaff, changePassword, getGoogle, googleAccounts, googleConnectionCount, listStaff, login, logout, register, sessionFromRequest, setGoogle } from './auth.js';
 import { authorizationUrl, completeAuthorization, googleConfigured, syncGoogleMeet } from './google-meet.js';
+import { importGoogleDriveFiles, listGoogleDriveFiles } from './google-drive.js';
 import { readMemory, retrieve, splitText, writeMemory } from './memory.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -71,7 +72,7 @@ async function processSource(id) {
 function scheduleProcess(id) { processingQueue = processingQueue.then(() => processSource(id)).catch(error => console.error('Processing queue:', error)); }
 async function saveMeetSource(input) {
   const source = { id: crypto.randomUUID(), ...input, chunks: splitText(input.text), summary: '', status: process.env.ADAPTION_API_KEY ? 'processing' : 'needs-key', error: process.env.ADAPTION_API_KEY ? null : 'Adaption is not configured.' };
-  const inserted = await mutate(memory => { if (memory.sources.some(item => item.organizationId === input.organizationId && (item.externalId === input.externalId || (input.driveExternalId && (item.externalId === input.driveExternalId || item.driveExternalId === input.driveExternalId))))) return false; memory.sources.push(source); return true; });
+  const inserted = await mutate(memory => { if (memory.sources.some(item => item.organizationId === input.organizationId && (item.externalId === input.externalId || item.driveExternalId === input.externalId || (input.driveExternalId && (item.externalId === input.driveExternalId || item.driveExternalId === input.driveExternalId))))) return false; memory.sources.push(source); return true; });
   if (inserted && process.env.ADAPTION_API_KEY) scheduleProcess(source.id);
   return inserted;
 }
@@ -90,8 +91,8 @@ async function syncMeetFor(organizationId, userId) {
 async function handleApi(request, response, url) {
   if (request.method !== 'GET' && request.method !== 'HEAD' && request.headers.origin && new URL(request.headers.origin).host !== request.headers.host) return json(response, 403, { error: 'Cross-site request blocked.' });
   if (request.method === 'GET' && url.pathname === '/api/google/callback') {
-    try { const account = await completeAuthorization(url.searchParams.get('state'), url.searchParams.get('code')); response.writeHead(302, { Location: '/?meet=connected' }); response.end(); syncMeetFor(account.organizationId, account.userId).catch(error => console.error(`Initial Google Meet sync: ${error.message}`)); }
-    catch (error) { response.writeHead(302, { Location: `/?meet=${encodeURIComponent(error.message)}` }); response.end(); }
+    try { const account = await completeAuthorization(url.searchParams.get('state'), url.searchParams.get('code')); response.writeHead(302, { Location: `/?google=connected&view=${account.returnTo}` }); response.end(); syncMeetFor(account.organizationId, account.userId).catch(error => console.error(`Initial Google Meet sync: ${error.message}`)); }
+    catch (error) { response.writeHead(302, { Location: `/?google=${encodeURIComponent(error.message)}&view=integrations` }); response.end(); }
     return;
   }
   if (request.method === 'GET' && url.pathname === '/api/session') return json(response, 200, await sessionFromRequest(request) || { user: null, organization: null });
@@ -107,10 +108,12 @@ async function handleApi(request, response, url) {
   if (request.method === 'GET' && url.pathname === '/api/staff') return json(response, 200, { staff: await listStaff(actor.organization.id) });
   if (request.method === 'POST' && url.pathname === '/api/staff') { requireAdmin(actor); return json(response, 201, { user: await addStaff(actor.organization.id, await bodyJson(request)) }); }
   if (request.method === 'POST' && url.pathname === '/api/password') { const input = await bodyJson(request); await changePassword(actor.user.id, input.currentPassword, input.newPassword); cookie(response, null, request); return json(response, 200, { ok: true }); }
-  if (request.method === 'GET' && url.pathname === '/api/google/status') { const connection = await getGoogle(actor.organization.id, actor.user.id); return json(response, 200, { configured: googleConfigured(), connected: Boolean(connection), connectedCount: await googleConnectionCount(actor.organization.id), needsReconnect: Boolean(connection && !connection.scopes?.includes('https://www.googleapis.com/auth/drive.meet.readonly')), fullDriveAccess: Boolean(connection?.scopes?.includes('https://www.googleapis.com/auth/drive.readonly')), connectedAt: connection?.connectedAt || null, lastSyncAt: connection?.lastSyncAt || null, lastError: connection?.lastError || null }); }
-  if (request.method === 'GET' && url.pathname === '/api/google/connect') { response.writeHead(302, { Location: authorizationUrl(actor.organization.id, actor.user.id, url.searchParams.get('scope') === 'full') }); response.end(); return; }
+  if (request.method === 'GET' && url.pathname === '/api/google/status') { const connection = await getGoogle(actor.organization.id, actor.user.id); const scopes = new Set(connection?.scopes?.split(/\s+/) || []); const fullDriveAccess = scopes.has('https://www.googleapis.com/auth/drive.readonly'); return json(response, 200, { configured: googleConfigured(), connected: Boolean(connection), connectedCount: await googleConnectionCount(actor.organization.id), needsReconnect: Boolean(connection && !fullDriveAccess && !scopes.has('https://www.googleapis.com/auth/drive.meet.readonly')), fullDriveAccess, connectedAt: connection?.connectedAt || null, lastSyncAt: connection?.lastSyncAt || null, lastError: connection?.lastError || null }); }
+  if (request.method === 'GET' && url.pathname === '/api/google/connect') { response.writeHead(302, { Location: authorizationUrl(actor.organization.id, actor.user.id, true, url.searchParams.get('from')) }); response.end(); return; }
   if (request.method === 'POST' && url.pathname === '/api/google/sync') return json(response, 200, await syncMeetFor(actor.organization.id, actor.user.id));
   if (request.method === 'POST' && url.pathname === '/api/google/disconnect') { await setGoogle(actor.organization.id, actor.user.id, null); return json(response, 200, { ok: true }); }
+  if (request.method === 'GET' && url.pathname === '/api/google/drive/files') return json(response, 200, await listGoogleDriveFiles(actor.organization.id, actor.user.id, { folder: url.searchParams.get('folder'), search: url.searchParams.get('search'), pageToken: url.searchParams.get('pageToken') }));
+  if (request.method === 'POST' && url.pathname === '/api/google/drive/import') return json(response, 200, await importGoogleDriveFiles(actor.organization.id, actor.user.id, (await bodyJson(request)).fileIds, saveMeetSource));
   if (request.method === 'GET' && url.pathname === '/api/status') return json(response, 200, { aiConfigured: Boolean(process.env.ADAPTION_API_KEY), model: process.env.ADAPTION_MODEL || 'gemma-4-31b-it' });
   if (request.method === 'GET' && url.pathname === '/api/memory') return json(response, 200, scoped(await readMemory(), actor.organization.id));
   if (request.method === 'POST' && url.pathname === '/api/sources') {
