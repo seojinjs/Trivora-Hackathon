@@ -47,6 +47,18 @@ The Drive browser shows Google Docs, Sheets, Slides, PDFs, text, Markdown, CSV, 
 
 The `drive.readonly` scope allows KNOT to view and download all files in the connected account. KNOT lists Drive files when staff browse and copies only files they select; the separate Meet sync imports meeting output. Google labels this a restricted scope, so a public production OAuth app may require Google verification and a security assessment. The local test suite uses a mock Google API, not a live Google account. [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), [Drive downloads and exports](https://developers.google.com/workspace/drive/api/guides/manage-downloads), [Meet conference access](https://developers.google.com/workspace/meet/api/guides/conferences).
 
+## WhatsApp bot
+
+KNOT uses one WhatsApp Business Cloud API number for each organization. An admin connects that number in **Connected apps** using its Meta **Phone Number ID** and a system-user access token with `whatsapp_business_messaging` and `whatsapp_business_management` permissions. Each staff member then clicks **Create my link code** and sends `LINK CODE` from their personal WhatsApp number to the connected Business number. Codes expire after 10 minutes and work once. The bot answers only linked staff chats for that organization. Staff can ask document questions with source citations or send `RECENT`, `DECISIONS`, `HELP`, and `UNLINK`.
+
+Set up the shared Meta app on the VPS:
+
+1. In `.env.local`, set `WHATSAPP_APP_SECRET` from Meta App Settings, a long random `WHATSAPP_VERIFY_TOKEN`, and a separate random `WHATSAPP_TOKEN_SECRET` of at least 32 characters. Keep all three server-only. `WHATSAPP_GRAPH_VERSION` defaults to `v27.0` if omitted. Restart KNOT.
+2. In Meta's WhatsApp webhook configuration, use `https://YOUR_DOMAIN/api/whatsapp/webhook` as the callback URL and the same `WHATSAPP_VERIFY_TOKEN` as the Verify Token. Subscribe the WhatsApp Business Account to the `messages` field. All numbers connected in KNOT must be managed through this Meta app and webhook.
+3. In KNOT, an admin connects the Business number. Each staff member links their own personal chat from the same panel. If using a Meta test number, add permitted recipient numbers in Meta first.
+
+The server verifies Meta's `X-Hub-Signature-256` before reading webhook messages. Access tokens are encrypted at rest; personal WhatsApp IDs and processed message IDs are stored as keyed hashes. A Business Phone Number ID cannot be connected to two KNOT organizations. Unlinked senders get no document response. The bot replies only to incoming messages; it sends no broadcasts or proactive notifications. WhatsApp questions and retrieved source passages are sent to Adaption for cited answers. The test suite mocks Meta and Adaption; a live Meta account was not exercised here. Meta's [webhook guide](https://developers.facebook.com/docs/graph-api/webhooks/getting-started) describes verification and signatures. Keep this integration focused on organization document access; Meta's [Business Solution Terms](https://www.whatsapp.com/legal/business-solution-terms/) place limits on general-purpose AI assistants.
+
 ## Demo walkthrough
 
 1. Open **Documents → Add document → Upload files**.
@@ -102,6 +114,7 @@ D:\Hackathon\
 │   ├── adaption.js   Adaption Responses API and prompts
 │   ├── auth.js       Organization accounts, password hashes, sessions
 │   ├── google-meet.js Google OAuth and transcript sync
+│   ├── whatsapp.js   Meta Cloud API and signed webhook
 │   ├── memory.js     Document state, chunking, and retrieval
 │   ├── state-store.js Supabase and local storage adapter
 │   └── index.js      API and web server
@@ -109,6 +122,7 @@ D:\Hackathon\
 │   ├── api.js        Client API helper
 │   ├── AuthScreen.jsx Sign-in and organization creation
 │   ├── IntegrationsView.jsx Active service connections
+│   ├── WhatsAppView.jsx WhatsApp connection and staff linking
 │   ├── integrations.css Connection screen styles
 │   ├── Dialogs.jsx   Upload and confirmation dialogs
 │   ├── dialogs.css   Dialog and drop zone styles

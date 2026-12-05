@@ -7,7 +7,7 @@ import { changeState, readState } from './state-store.js';
 const scrypt = promisify(scryptCallback);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const file = () => process.env.ECHO_AUTH_PATH || path.join(root, 'storage', 'auth.json');
-const empty = () => ({ organizations: [], users: [], sessions: [], google: [] });
+const empty = () => ({ organizations: [], users: [], sessions: [], google: [], whatsapp: [], whatsappLinks: [], whatsappEvents: [] });
 const emailOf = value => String(value || '').trim().toLowerCase();
 const publicUser = user => ({ id: user.id, name: user.name, email: user.email, role: user.role, organizationId: user.organizationId });
 
@@ -91,3 +91,64 @@ export async function getGoogle(organizationId, userId) { const state = await re
 export async function setGoogle(organizationId, userId, connection) { return change(state => { state.google = state.google.filter(item => !(item.organizationId === organizationId && googleOwner(state, item) === userId)); if (connection) state.google.push({ ...connection, organizationId, userId }); }); }
 export async function googleAccounts() { const state = await read(); return state.google.map(item => ({ organizationId: item.organizationId, userId: googleOwner(state, item) })).filter(item => item.userId); }
 export async function googleConnectionCount(organizationId) { return (await googleAccounts()).filter(item => item.organizationId === organizationId).length; }
+
+export async function getWhatsApp(organizationId) { return (await read()).whatsapp.find(item => item.organizationId === organizationId) || null; }
+export async function getWhatsAppByPhoneId(phoneNumberId) {
+  return (await read()).whatsapp.find(item => item.phoneNumberId === phoneNumberId) || null;
+}
+export async function getWhatsAppLink(organizationId, userId) {
+  return (await read()).whatsappLinks.find(item => item.organizationId === organizationId && item.userId === userId) || null;
+}
+export async function getWhatsAppLinkBySender(organizationId, senderHash) {
+  return (await read()).whatsappLinks.find(item => item.organizationId === organizationId && item.senderHash === senderHash) || null;
+}
+export async function setWhatsApp(organizationId, userId, connection) {
+  return change(state => {
+    if (connection && state.whatsapp.some(item => item.phoneNumberId === connection.phoneNumberId && item.organizationId !== organizationId)) {
+      throw Object.assign(new Error('This WhatsApp Business number is already connected to another workspace.'), { status: 409 });
+    }
+    state.whatsapp = state.whatsapp.filter(item => item.organizationId !== organizationId);
+    state.whatsappLinks = state.whatsappLinks.filter(item => item.organizationId !== organizationId);
+    if (connection) state.whatsapp.push({ ...connection, organizationId, connectedBy: userId });
+  });
+}
+export async function updateWhatsAppLink(organizationId, userId, codeHash, expiresAt) {
+  return change(state => {
+    if (!state.whatsapp.some(item => item.organizationId === organizationId)) throw Object.assign(new Error('An admin must connect a WhatsApp Business number first.'), { status: 400 });
+    let link = state.whatsappLinks.find(item => item.organizationId === organizationId && item.userId === userId);
+    if (!link) { link = { organizationId, userId, senderHash: null }; state.whatsappLinks.push(link); }
+    link.codeHash = codeHash;
+    link.expiresAt = expiresAt;
+  });
+}
+export async function claimWhatsAppLink(phoneNumberId, codeHash, senderHash) {
+  return change(state => {
+    const connection = state.whatsapp.find(item => item.phoneNumberId === phoneNumberId);
+    if (!connection) return false;
+    const link = state.whatsappLinks.find(item => item.organizationId === connection.organizationId && item.codeHash === codeHash && item.expiresAt >= Date.now());
+    if (!link || state.whatsappLinks.some(item => item.organizationId === connection.organizationId && item.userId !== link.userId && item.senderHash === senderHash)) return false;
+    link.senderHash = senderHash;
+    link.codeHash = null;
+    link.expiresAt = null;
+    link.linkedAt = new Date().toISOString();
+    return true;
+  });
+}
+export async function unlinkWhatsAppSender(phoneNumberId, senderHash) {
+  return change(state => {
+    const connection = state.whatsapp.find(item => item.phoneNumberId === phoneNumberId);
+    const link = connection && state.whatsappLinks.find(item => item.organizationId === connection.organizationId && item.senderHash === senderHash);
+    if (!link) return false;
+    link.senderHash = null;
+    link.linkedAt = null;
+    return true;
+  });
+}
+export async function markWhatsAppMessage(messageId) {
+  return change(state => {
+    if (state.whatsappEvents.includes(messageId)) return false;
+    state.whatsappEvents.push(messageId);
+    if (state.whatsappEvents.length > 1000) state.whatsappEvents.splice(0, state.whatsappEvents.length - 1000);
+    return true;
+  });
+}
