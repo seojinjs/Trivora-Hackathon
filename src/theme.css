@@ -1,4 +1,6 @@
 .theme-toggle{width:34px;height:34px;display:grid;place-items:center;flex:none;border:1px solid #dbe2e6;border-radius:9px;background:#fff;color:#344b57;font-size:21px;line-height:1;transition:background .15s,border-color .15s,color .15s}
+.brand-mark{transform:none;gap:0}
+.brand-mark span,.brand-mark span:nth-child(1){display:grid;place-items:center;width:auto;height:auto;border-radius:0;background:transparent;color:#123144;font:900 20px/1 Manrope,sans-serif;letter-spacing:-1px}
 .theme-toggle:hover{background:#eaf6f1;border-color:#90cbb7;color:#147d62}
 .auth-content{position:relative}
 .auth-theme-toggle{position:absolute;top:22px;right:24px;z-index:1}

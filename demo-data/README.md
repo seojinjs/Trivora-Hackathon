@@ -1,6 +1,6 @@
-# Project Echo demo dataset
+# KNOT demo dataset
 
-These nine **fictional** reports form two connected stories. Upload the numbered Markdown files in one batch. Their metadata supplies the title, project, date, and type; Echo orders them by date before saving them.
+These nine **fictional** reports form two connected stories. Upload the numbered Markdown files in one batch. Their metadata supplies the title, project, date, and type; KNOT orders them by date before saving them.
 
 - **Authentication:** Atlas experiences login latency, Vega records a cache safety lesson, and Orion later investigates, decides, and tests its own change.
 - **Inventory imports:** Meridian fixes duplicate writes after retry. Beacon later reports a similar symptom, confirms the cause, and records a proposed fix.

@@ -193,7 +193,7 @@ const server = http.createServer(async (request, response) => {
 });
 const port = Number(process.env.PORT || 5173);
 const host = process.env.HOST || '127.0.0.1';
-server.listen(port, host, () => console.log(`Project Echo listening on ${host}:${port} (${process.env.ADAPTION_API_KEY ? 'Adaption connected' : 'Adaption key needed'})`));
+server.listen(port, host, () => console.log(`KNOT listening on ${host}:${port} (${process.env.ADAPTION_API_KEY ? 'Adaption connected' : 'Adaption key needed'})`));
 const meetTimer = setInterval(async () => {
   if (!googleConfigured()) return;
   for (const account of await googleAccounts()) syncMeetFor(account.organizationId, account.userId).catch(error => console.error(`Google Meet sync for ${account.userId}: ${error.message}`));
