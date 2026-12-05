@@ -1,39 +1,21 @@
 import { randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual, createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { changeState, readState } from './state-store.js';
 
 const scrypt = promisify(scryptCallback);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const file = process.env.ECHO_AUTH_PATH || path.join(root, 'storage', 'auth.json');
+const file = () => process.env.ECHO_AUTH_PATH || path.join(root, 'storage', 'auth.json');
 const empty = () => ({ organizations: [], users: [], sessions: [], google: [] });
-let queue = Promise.resolve();
 const emailOf = value => String(value || '').trim().toLowerCase();
 const publicUser = user => ({ id: user.id, name: user.name, email: user.email, role: user.role, organizationId: user.organizationId });
 
 async function read() {
-  try { return { ...empty(), ...JSON.parse(await fs.readFile(file, 'utf8')) }; }
-  catch (error) { if (error.code === 'ENOENT') return empty(); throw error; }
+  return { ...empty(), ...await readState('auth', empty, file()) };
 }
 async function change(fn) {
-  const next = queue.then(async () => {
-    const state = await read();
-    const result = await fn(state);
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    const temp = `${file}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(state, null, 2), { encoding: 'utf8', mode: 0o600 });
-    for (let attempt = 0; ; attempt++) {
-      try { await fs.rename(temp, file); break; }
-      catch (error) {
-        if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt >= 8) throw error;
-        await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)));
-      }
-    }
-    return result;
-  });
-  queue = next.catch(() => {});
-  return next;
+  return changeState('auth', empty, file(), state => { Object.assign(state, { ...empty(), ...state }); return fn(state); });
 }
 async function hashPassword(password, salt = randomBytes(16).toString('hex')) {
   return `${salt}:${(await scrypt(password, salt, 64)).toString('hex')}`;

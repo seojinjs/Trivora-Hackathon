@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 const temp = await mkdtemp(path.join(os.tmpdir(), 'knot-drive-test-'));
+delete process.env.SUPABASE_URL;
+delete process.env.SUPABASE_SECRET_KEY;
 process.env.ECHO_AUTH_PATH = path.join(temp, 'auth.json');
 process.env.GOOGLE_CLIENT_ID = 'test-client';
 process.env.GOOGLE_CLIENT_SECRET = 'test-secret';

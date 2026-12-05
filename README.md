@@ -6,6 +6,7 @@ KNOT is a React workspace for organizational memory. Create an organization and 
 
 - Node.js 20 or newer
 - An Adaption API key with available credits
+- A Supabase project for persistent server storage
 
 ## Set up on Windows PowerShell
 
@@ -18,9 +19,21 @@ notepad .env.local
 npm.cmd run dev
 ```
 
-In `.env.local`, replace the empty `ADAPTION_API_KEY` value with your key. Keep the key on your computer and out of Git or chat. Open `http://127.0.0.1:5173` after the server starts. If your key does not have access to the default model, set `ADAPTION_MODEL` to a model enabled for your account.
+In `.env.local`, replace the empty `ADAPTION_API_KEY` value with your key. Keep keys on your server and out of Git or chat. Set up Supabase below before using the deployed app. Open `http://127.0.0.1:5173` after the server starts. If your key does not have access to the default model, set `ADAPTION_MODEL` to a model enabled for your account.
 
-On first launch, choose **Create workspace**. The creator is the admin. Open **Team & account** to add staff accounts; each person signs in with their own email and initial password, then can change it in that page. Sources, questions, decisions, and Radar results are shared within the organization and separated from other organizations. Existing local sources, if present before this upgrade, move to the first organization created. This is a local demo server; deploy behind HTTPS and add account recovery and audit logging before using it for a real organization.
+On first launch, choose **Create workspace**. The creator is the admin. Open **Team & account** to add staff accounts; each person signs in with their own email and initial password, then can change it in that page. Sources, questions, decisions, and related-work results are shared within the organization and separated from other organizations. Existing local sources, if present before this upgrade, move to the first organization created. Deploy behind HTTPS and add account recovery and audit logging before using it for a real organization.
+
+## Supabase storage
+
+KNOT stores organization accounts, sessions, encrypted Google refresh tokens, extracted document text, decisions, and related-work results in Supabase Postgres. The server uses a private `knot_state` table with JSONB `auth` and `memory` records. Writes check a revision number so concurrent requests cannot silently overwrite one another. The React app never receives the Supabase secret key.
+
+1. Create a Supabase project. In **SQL Editor**, run [`supabase/schema.sql`](supabase/schema.sql). This creates the table, enables row-level security, and gives browser roles no table access.
+2. In **Project Settings → API Keys**, copy the project URL and a server-only `sb_secret_` key. Put them in `.env.local` as `SUPABASE_URL` and `SUPABASE_SECRET_KEY`. Never use a `VITE_` prefix or put the secret key in browser code.
+3. If this is a fresh workspace, restart KNOT. It will create its Supabase records when you register. When both variables are absent, KNOT uses local JSON files for development and tests. If local data exists while the matching Supabase record is empty, KNOT requires migration before accepting cloud writes. If only one setting is present or Supabase is unavailable, it fails rather than silently writing to local storage.
+
+**Move existing VPS data:** Stop KNOT on the VPS, back up its `storage/auth.json`, `storage/memory.json`, and `.env.local`, then configure Supabase and run `npm run migrate:supabase` from that same VPS project directory. The command imports both JSON files only if the Supabase records are empty. It never overwrites different cloud data and leaves local files in place. Keep the same `GOOGLE_TOKEN_SECRET` value so existing Google connections can still be decrypted. Start KNOT again and sign in with your existing staff account. Run this on the VPS that has your real data, rather than on a local checkout with different accounts.
+
+[Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys) describe why the secret key belongs on the server. KNOT does not use Supabase Auth; existing KNOT staff logins and password hashes remain in the `auth` record.
 
 ## Google Drive and Meet
 
@@ -30,7 +43,7 @@ KNOT uses one Google account connection for both features. Each staff member con
 2. Configure the OAuth consent screen for the Meet read scope, the Meet-created Drive file read scope, and `drive.readonly`. Put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, and a stable, long random `GOOGLE_TOKEN_SECRET` in `.env.local`. Restart KNOT.
 3. Open **Connected apps → Connect Google** and approve the read-only permission. Accounts connected before Drive browsing was added must use **Reconnect Google** once. Open **Google Drive** in the sidebar to browse folders, search the current folder, and select files. Meeting output appears in Documents after automatic or manual sync.
 
-The Drive browser shows Google Docs, Sheets, Slides, PDFs, text, Markdown, CSV, and JSON files. Text-based PDFs work; scanned PDFs need OCR. Google Sheets export their first sheet as CSV. Files that cannot be converted to text are shown but cannot be selected. Each imported file is analyzed by Adaption and linked to its original Drive ID so repeated imports are skipped. Google credentials stay on the server; Google refresh tokens are encrypted in local storage.
+The Drive browser shows Google Docs, Sheets, Slides, PDFs, text, Markdown, CSV, and JSON files. Text-based PDFs work; scanned PDFs need OCR. Google Sheets export their first sheet as CSV. Files that cannot be converted to text are shown but cannot be selected. Each imported file is analyzed by Adaption and linked to its original Drive ID so repeated imports are skipped. Google credentials stay on the server; Google refresh tokens are encrypted before storage in Supabase or local development files.
 
 The `drive.readonly` scope allows KNOT to view and download all files in the connected account. KNOT lists Drive files when staff browse and copies only files they select; the separate Meet sync imports meeting output. Google labels this a restricted scope, so a public production OAuth app may require Google verification and a security assessment. The local test suite uses a mock Google API, not a live Google account. [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), [Drive downloads and exports](https://developers.google.com/workspace/drive/api/guides/manage-downloads), [Meet conference access](https://developers.google.com/workspace/meet/api/guides/conferences).
 
@@ -55,7 +68,7 @@ npm.cmd run build    # Build the React app
 $env:NODE_ENV='production'; npm.cmd run start  # Serve the built app and API
 ```
 
-The production command requires `npm.cmd run build` first. The local server listens on `127.0.0.1:5173` by default. Uploaded records are saved in `storage/memory.json` and persist across restarts. Delete that file only if you want to reset your local workspace.
+The production command requires `npm.cmd run build` first. The local server listens on `127.0.0.1:5173` by default. With Supabase configured, persistent records are in Supabase. Without Supabase settings, development uses `storage/memory.json` and `storage/auth.json`.
 
 ## Run on a Linux VPS
 
@@ -89,7 +102,8 @@ D:\Hackathon\
 │   ├── adaption.js   Adaption Responses API and prompts
 │   ├── auth.js       Organization accounts, password hashes, sessions
 │   ├── google-meet.js Google OAuth and transcript sync
-│   ├── memory.js     Disk storage, chunking, and retrieval
+│   ├── memory.js     Document state, chunking, and retrieval
+│   ├── state-store.js Supabase and local storage adapter
 │   └── index.js      API and web server
 ├── src\
 │   ├── api.js        Client API helper
@@ -102,7 +116,9 @@ D:\Hackathon\
 │   ├── workspace.css Workspace, staff, and login styles
 │   └── styles.css    Responsive design
 ├── tests\            API integration test with a mock model service
-├── storage\          Local memory and account data; ignored by Git
+├── supabase\         SQL schema for cloud storage
+├── scripts\          One-time local-to-Supabase migration
+├── storage\          Local development data and migration backup; ignored by Git
 ├── .env.example      Server configuration template
 └── package.json      Scripts and dependencies
 ```

@@ -6,7 +6,7 @@ import { AiConfigurationError, answerFromEvidence, assessDiscovery, extractKnowl
 import { addStaff, changePassword, getGoogle, googleAccounts, googleConnectionCount, listStaff, login, logout, register, sessionFromRequest, setGoogle } from './auth.js';
 import { authorizationUrl, completeAuthorization, googleConfigured, syncGoogleMeet } from './google-meet.js';
 import { importGoogleDriveFiles, listGoogleDriveFiles } from './google-drive.js';
-import { readMemory, retrieve, splitText, writeMemory } from './memory.js';
+import { mutateMemory, readMemory, retrieve, splitText } from './memory.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const envPath = path.join(root, '.env.local');
@@ -14,17 +14,12 @@ try {
   const lines = (await fs.readFile(envPath, 'utf8')).split(/\r?\n/);
   for (const line of lines) {
     const match = /^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*)\s*$/.exec(line);
-    if (match && !process.env[match[1]]) process.env[match[1]] = match[2].replace(/^(?:"|')|(?:"|')$/g, '');
+    if (match && !(match[1] in process.env)) process.env[match[1]] = match[2].replace(/^(?:"|')|(?:"|')$/g, '');
   }
 } catch (error) { if (error.code !== 'ENOENT') throw error; }
 
-let mutation = Promise.resolve();
 let processingQueue = Promise.resolve();
-function mutate(change) {
-  const pending = mutation.then(async () => { const memory = await readMemory(); const result = await change(memory); await writeMemory(memory); return result; });
-  mutation = pending.catch(() => {});
-  return pending;
-}
+const mutate = mutateMemory;
 function json(response, status, body) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(body)); }
 function cookie(response, token, request) { response.setHeader('Set-Cookie', `echo_session=${token || ''}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${token ? 604800 : 0}${request.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`); }
 function scoped(memory, organizationId) {

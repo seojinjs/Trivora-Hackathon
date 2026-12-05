@@ -24,7 +24,7 @@ const mockPort = mock.address().port;
 const appPort = 5188;
 const app = spawn(process.execPath, ['server/index.js'], {
   cwd: root,
-  env: { ...process.env, NODE_ENV: 'production', PORT: String(appPort), ECHO_STORAGE_PATH: path.join(temp, 'memory.json'), ECHO_AUTH_PATH: path.join(temp, 'auth.json'), ADAPTION_API_KEY: 'test-key', ADAPTION_API_URL: `http://127.0.0.1:${mockPort}/api/v1/responses` },
+  env: { ...process.env, NODE_ENV: 'production', PORT: String(appPort), SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', ECHO_STORAGE_PATH: path.join(temp, 'memory.json'), ECHO_AUTH_PATH: path.join(temp, 'auth.json'), ADAPTION_API_KEY: 'test-key', ADAPTION_API_URL: `http://127.0.0.1:${mockPort}/api/v1/responses` },
   stdio: 'pipe'
 });
 let logs = '';

@@ -1,36 +1,27 @@
-import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { changeState, readState } from './state-store.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const storePath = process.env.ECHO_STORAGE_PATH || path.join(root, 'storage', 'memory.json');
+const storePath = () => process.env.ECHO_STORAGE_PATH || path.join(root, 'storage', 'memory.json');
 const empty = () => ({ sources: [], decisions: [], discoveries: [] });
 
 export async function readMemory() {
-  try {
-    const data = JSON.parse(await fs.readFile(storePath, 'utf8'));
-    return {
-      sources: Array.isArray(data.sources) ? data.sources : [],
-      decisions: Array.isArray(data.decisions) ? data.decisions : [],
-      discoveries: Array.isArray(data.discoveries) ? data.discoveries : []
-    };
-  } catch (error) {
-    if (error.code === 'ENOENT') return empty();
-    throw error;
-  }
+  const data = await readState('memory', empty, storePath());
+  return {
+    sources: Array.isArray(data.sources) ? data.sources : [],
+    decisions: Array.isArray(data.decisions) ? data.decisions : [],
+    discoveries: Array.isArray(data.discoveries) ? data.discoveries : []
+  };
 }
 
-export async function writeMemory(memory) {
-  await fs.mkdir(path.dirname(storePath), { recursive: true });
-  const temporary = `${storePath}.tmp`;
-  await fs.writeFile(temporary, JSON.stringify(memory, null, 2), 'utf8');
-  for (let attempt = 0; ; attempt++) {
-    try { await fs.rename(temporary, storePath); break; }
-    catch (error) {
-      if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt >= 8) throw error;
-      await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)));
-    }
-  }
+export async function mutateMemory(change) {
+  return changeState('memory', empty, storePath(), data => {
+    if (!Array.isArray(data.sources)) data.sources = [];
+    if (!Array.isArray(data.decisions)) data.decisions = [];
+    if (!Array.isArray(data.discoveries)) data.discoveries = [];
+    return change(data);
+  });
 }
 
 export function splitText(text, maxLength = 1100, overlap = 150) {
