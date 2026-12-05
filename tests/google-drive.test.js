@@ -73,6 +73,8 @@ try {
   assert.equal(first.failed.length, 1);
   assert.equal(sources[0].externalId, 'drive:doc-1');
   assert.equal(sources[0].organizationId, 'org-1');
+  assert.equal(sources[0].createdBy, 'user-1');
+  assert.equal(sources[0].channel, 'Google Drive');
   assert.match(sources[0].text, /migration plan/);
   assert.match(sources.find(item => item.externalId === 'drive:pdf-1').text, /release plan/);
   assert.equal((await importGoogleDriveFiles('org-1', 'user-1', ['doc-1'], save)).alreadyImported, 1);

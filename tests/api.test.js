@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,7 +25,7 @@ const mockPort = mock.address().port;
 const appPort = 5188;
 const app = spawn(process.execPath, ['server/index.js'], {
   cwd: root,
-  env: { ...process.env, NODE_ENV: 'production', PORT: String(appPort), SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', ECHO_STORAGE_PATH: path.join(temp, 'memory.json'), ECHO_AUTH_PATH: path.join(temp, 'auth.json'), ADAPTION_API_KEY: 'test-key', ADAPTION_API_URL: `http://127.0.0.1:${mockPort}/api/v1/responses` },
+  env: { ...process.env, NODE_ENV: 'production', PORT: String(appPort), SUPABASE_URL: '', SUPABASE_SECRET_KEY: '', ECHO_STORAGE_PATH: path.join(temp, 'memory.json'), ECHO_AUTH_PATH: path.join(temp, 'auth.json'), KNOT_FILES_PATH: path.join(temp, 'files'), ADAPTION_API_KEY: 'test-key', ADAPTION_API_URL: `http://127.0.0.1:${mockPort}/api/v1/responses` },
   stdio: 'pipe'
 });
 let logs = '';
@@ -59,6 +60,7 @@ try {
   await request('/api/sources', 'POST', { title: 'Atlas report', project: 'Atlas', date: '2026-04-18', text: oldText });
   await request('/api/sources', 'POST', { title: 'Orion issue', project: 'Orion', date: '2026-10-26', text: newText });
   await waitFor(async () => { const memory = await request('/api/memory'); return memory.sources.every(source => source.status === 'ready') && memory.discoveries.length && memory.decisions.length && memory; }, 'AI processing');
+  assert.ok((await request('/api/memory')).sources.every(source => source.uploadedBy === 'Owner' && source.channel === 'Web'));
   const answer = await request('/api/ask', 'POST', { question: 'Why was session caching used?' });
   assert.match(answer.text, /\[S1\]/);
   assert.equal(answer.citations.length, 1);
@@ -66,10 +68,22 @@ try {
   await request('/api/sources', 'POST', { title: 'Launch sync', project: 'Northstar', type: 'Meeting notes', date: '2026-12-01', text: 'The team reviewed the launch checklist. Sam will review the checklist before December 10.' });
   await waitFor(async () => (await request('/api/memory')).sources.find(item => item.title === 'Launch sync')?.status === 'ready', 'meeting report');
   assert.equal((await request('/api/memory')).sources.find(item => item.title === 'Launch sync').meetingReport.actionItems[0].owner, 'Sam');
+  const sourceId = (await request('/api/memory')).sources.find(item => item.title === 'Atlas report').id;
+  const fileId = randomUUID();
+  const fileDir = path.join(temp, 'files', owner.organization.id);
+  await mkdir(fileDir, { recursive: true });
+  await writeFile(path.join(fileDir, fileId), 'Private attachment');
+  const storedMemory = JSON.parse(await readFile(path.join(temp, 'memory.json'), 'utf8'));
+  storedMemory.sources.find(item => item.id === sourceId).attachment = { id: fileId, name: 'private.txt', mimeType: 'text/plain', size: 18 };
+  await writeFile(path.join(temp, 'memory.json'), JSON.stringify(storedMemory));
+  const fileResponse = await fetch(`${base}/api/sources/${sourceId}/attachment`, { headers: { Cookie: sessionCookie } });
+  assert.equal(fileResponse.status, 200);
+  assert.equal(await fileResponse.text(), 'Private attachment');
   const northstarCookie = sessionCookie;
   const second = await request('/api/register', 'POST', { organization: 'Another Team', name: 'Other Owner', email: 'owner@other.test', password: 'another-pass-123' });
   assert.notEqual(second.organization.id, owner.organization.id);
   assert.equal((await request('/api/memory')).sources.length, 0);
+  assert.equal((await fetch(`${base}/api/sources/${sourceId}/attachment`, { headers: { Cookie: sessionCookie } })).status, 404);
   sessionCookie = northstarCookie;
   assert.equal((await request('/api/memory')).sources.length, 3);
   await request('/api/logout', 'POST');

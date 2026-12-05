@@ -49,7 +49,9 @@ The `drive.readonly` scope allows KNOT to view and download all files in the con
 
 ## WhatsApp bot
 
-KNOT reads the WhatsApp Business Cloud API **Phone Number ID** and system-user access token from `.env.local`; neither is entered in the browser or stored in the workspace database. The server connects the configured Business number automatically. Each staff member clicks **Link my WhatsApp**, which opens a chat with that number and prefills their unique `LINK CODE` message. They tap **Send** in WhatsApp to complete linking. Codes expire after 10 minutes and work once. Each staff member's personal number links to their own KNOT account. The bot answers only linked staff chats for that workspace. Staff can ask document questions with source citations or send `RECENT`, `DECISIONS`, `HELP`, and `UNLINK`.
+KNOT reads the WhatsApp Business Cloud API **Phone Number ID** and system-user access token from `.env.local`; neither is entered in the browser or stored in the workspace database. The server connects the configured Business number automatically. Each staff member clicks **Link my WhatsApp**, which opens a chat with that number and prefills their unique `LINK CODE` message. They tap **Send** in WhatsApp to complete linking. Codes expire after 10 minutes and work once. Each staff member's personal number links to their own KNOT account. Plain text questions receive document-grounded answers with citations when a source matches. With no matching source, Adaption gives a general answer and does not claim workspace knowledge. Slash commands are `/help`, `/recent` (or `/files`), `/decisions`, `/status`, and `/unlink`.
+
+Linked staff can send WhatsApp documents, images, audio, and video up to 10 MB. KNOT stores each file as a private attachment and lists it in Documents with the staff member's name. TXT, Markdown, CSV, JSON, and text-based PDFs are also extracted and analyzed; other formats remain downloadable but are marked **File stored**. With Supabase enabled, binary attachments go into a private `knot-attachments` Storage bucket created by the server on first upload. KNOT serves downloads only through an authenticated, workspace-scoped route. Without Supabase, attachments live under `storage/files`. [Meta's media API](https://www.postman.com/meta/whatsapp-business-platform/request/ptjyi84/retrieve-media-url) requires a separate authenticated download after each media webhook.
 
 Set up the shared Meta app on the VPS:
 
@@ -114,7 +116,8 @@ D:\Hackathon\
 │   ├── adaption.js   Adaption Responses API and prompts
 │   ├── auth.js       Organization accounts, password hashes, sessions
 │   ├── google-meet.js Google OAuth and transcript sync
-│   ├── whatsapp.js   Meta Cloud API and signed webhook
+│   ├── whatsapp.js   Meta Cloud API, messages, and media imports
+│   ├── file-store.js Private Supabase or local attachment storage
 │   ├── memory.js     Document state, chunking, and retrieval
 │   ├── state-store.js Supabase and local storage adapter
 │   └── index.js      API and web server

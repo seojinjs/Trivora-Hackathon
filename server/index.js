@@ -7,6 +7,7 @@ import { addStaff, changePassword, getGoogle, googleAccounts, googleConnectionCo
 import { authorizationUrl, completeAuthorization, googleConfigured, syncGoogleMeet } from './google-meet.js';
 import { importGoogleDriveFiles, listGoogleDriveFiles } from './google-drive.js';
 import { createWhatsAppLinkCode, handleWhatsAppWebhook, whatsappStatus } from './whatsapp.js';
+import { deleteAttachment, getAttachment } from './file-store.js';
 import { mutateMemory, readMemory, retrieve, splitText } from './memory.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,10 +24,11 @@ let processingQueue = Promise.resolve();
 const mutate = mutateMemory;
 function json(response, status, body) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(body)); }
 function cookie(response, token, request) { response.setHeader('Set-Cookie', `echo_session=${token || ''}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${token ? 604800 : 0}${request.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`); }
-function scoped(memory, organizationId) {
+function scoped(memory, organizationId, staff = []) {
   const sources = memory.sources.filter(item => item.organizationId === organizationId);
   const ids = new Set(sources.map(item => item.id));
-  return { sources, decisions: memory.decisions.filter(item => ids.has(item.sourceId)), discoveries: memory.discoveries.filter(item => item.sourceIds?.every(id => ids.has(id))) };
+  const names = new Map(staff.map(user => [user.id, user.name]));
+  return { sources: sources.map(item => ({ ...item, uploadedBy: item.uploadedBy || names.get(item.createdBy) || 'Unknown uploader' })), decisions: memory.decisions.filter(item => ids.has(item.sourceId)), discoveries: memory.discoveries.filter(item => item.sourceIds?.every(id => ids.has(id))) };
 }
 function requireAdmin(actor) { if (actor.user.role !== 'admin') throw Object.assign(new Error('Only workspace admins can do that.'), { status: 403 }); }
 async function bodyJson(request) {
@@ -67,9 +69,11 @@ async function processSource(id) {
 }
 function scheduleProcess(id) { processingQueue = processingQueue.then(() => processSource(id)).catch(error => console.error('Processing queue:', error)); }
 async function saveMeetSource(input) {
-  const source = { id: crypto.randomUUID(), ...input, chunks: splitText(input.text), summary: '', status: process.env.ADAPTION_API_KEY ? 'processing' : 'needs-key', error: process.env.ADAPTION_API_KEY ? null : 'Adaption is not configured.' };
+  const uploader = input.createdBy ? (await listStaff(input.organizationId)).find(user => user.id === input.createdBy) : null;
+  const indexed = input.indexed !== false;
+  const source = { id: crypto.randomUUID(), ...input, uploadedBy: uploader?.name || 'Unknown uploader', uploadedAt: new Date().toISOString(), chunks: indexed ? splitText(input.text) : [], summary: '', status: !indexed ? 'unindexed' : process.env.ADAPTION_API_KEY ? 'processing' : 'needs-key', error: !indexed ? 'Attachment saved. Text analysis is unavailable for this file type.' : process.env.ADAPTION_API_KEY ? null : 'Adaption is not configured.' };
   const inserted = await mutate(memory => { if (memory.sources.some(item => item.organizationId === input.organizationId && (item.externalId === input.externalId || item.driveExternalId === input.externalId || (input.driveExternalId && (item.externalId === input.driveExternalId || item.driveExternalId === input.driveExternalId))))) return false; memory.sources.push(source); return true; });
-  if (inserted && process.env.ADAPTION_API_KEY) scheduleProcess(source.id);
+  if (inserted && source.status === 'processing') scheduleProcess(source.id);
   return inserted;
 }
 const syncRunning = new Set();
@@ -85,8 +89,8 @@ async function syncMeetFor(organizationId, userId) {
 }
 
 async function handleApi(request, response, url) {
+  if (url.pathname === '/api/whatsapp/webhook') return handleWhatsAppWebhook(request, response, url, saveMeetSource);
   if (request.method !== 'GET' && request.method !== 'HEAD' && request.headers.origin && new URL(request.headers.origin).host !== request.headers.host) return json(response, 403, { error: 'Cross-site request blocked.' });
-  if (url.pathname === '/api/whatsapp/webhook') return handleWhatsAppWebhook(request, response, url);
   if (request.method === 'GET' && url.pathname === '/api/google/callback') {
     try { const account = await completeAuthorization(url.searchParams.get('state'), url.searchParams.get('code')); response.writeHead(302, { Location: `/?google=connected&view=${account.returnTo}` }); response.end(); syncMeetFor(account.organizationId, account.userId).catch(error => console.error(`Initial Google Meet sync: ${error.message}`)); }
     catch (error) { response.writeHead(302, { Location: `/?google=${encodeURIComponent(error.message)}&view=integrations` }); response.end(); }
@@ -114,7 +118,7 @@ async function handleApi(request, response, url) {
   if (request.method === 'GET' && url.pathname === '/api/whatsapp/status') return json(response, 200, await whatsappStatus(actor.organization.id, actor.user.id));
   if (request.method === 'POST' && url.pathname === '/api/whatsapp/link-code') return json(response, 200, await createWhatsAppLinkCode(actor.organization.id, actor.user.id));
   if (request.method === 'GET' && url.pathname === '/api/status') return json(response, 200, { aiConfigured: Boolean(process.env.ADAPTION_API_KEY), model: process.env.ADAPTION_MODEL || 'gemma-4-31b-it' });
-  if (request.method === 'GET' && url.pathname === '/api/memory') return json(response, 200, scoped(await readMemory(), actor.organization.id));
+  if (request.method === 'GET' && url.pathname === '/api/memory') return json(response, 200, scoped(await readMemory(), actor.organization.id, await listStaff(actor.organization.id)));
   if (request.method === 'POST' && url.pathname === '/api/sources') {
     const input = await bodyJson(request);
     const title = String(input.title || '').trim().slice(0, 200);
@@ -123,7 +127,7 @@ async function handleApi(request, response, url) {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(input.date) ? input.date : new Date().toISOString().slice(0, 10);
     if (!title || text.length < 20) return json(response, 400, { error: 'Add a title and at least 20 characters of document text.' });
     if (text.length > 300000) return json(response, 413, { error: 'Extracted text exceeds the 300 KB limit.' });
-    const source = { id: crypto.randomUUID(), organizationId: actor.organization.id, createdBy: actor.user.id, title, project: project || 'General', type: String(input.type || 'Note').slice(0, 50), date, text, chunks: splitText(text), summary: '', status: process.env.ADAPTION_API_KEY ? 'processing' : 'needs-key', error: process.env.ADAPTION_API_KEY ? null : 'Adaption is not configured.' };
+    const source = { id: crypto.randomUUID(), organizationId: actor.organization.id, createdBy: actor.user.id, uploadedBy: actor.user.name, uploadedAt: new Date().toISOString(), channel: 'Web', title, project: project || 'General', type: String(input.type || 'Note').slice(0, 50), date, text, chunks: splitText(text), summary: '', status: process.env.ADAPTION_API_KEY ? 'processing' : 'needs-key', error: process.env.ADAPTION_API_KEY ? null : 'Adaption is not configured.' };
     await mutate(memory => { memory.sources.push(source); });
     json(response, 201, { source });
     if (process.env.ADAPTION_API_KEY) scheduleProcess(source.id);
@@ -138,13 +142,24 @@ async function handleApi(request, response, url) {
     json(response, 202, { status: 'processing' }); scheduleProcess(id); return;
   }
   const sourcePath = /^\/api\/sources\/([^/]+)$/.exec(url.pathname);
+  const attachmentPath = /^\/api\/sources\/([^/]+)\/attachment$/.exec(url.pathname);
+  if (request.method === 'GET' && attachmentPath) {
+    const item = (await readMemory()).sources.find(source => source.id === attachmentPath[1] && source.organizationId === actor.organization.id);
+    if (!item?.attachment) return json(response, 404, { error: 'Attachment not found.' });
+    const bytes = await getAttachment(actor.organization.id, item.attachment.id);
+    response.writeHead(200, { 'Content-Type': item.attachment.mimeType || 'application/octet-stream', 'Content-Length': bytes.length, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(item.attachment.name)}`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
+    response.end(bytes); return;
+  }
   if (request.method === 'DELETE' && sourcePath) {
-    await mutate(memory => {
-      if (!memory.sources.some(item => item.id === sourcePath[1] && item.organizationId === actor.organization.id)) throw Object.assign(new Error('Source not found.'), { status: 404 });
+    const attachment = await mutate(memory => {
+      const item = memory.sources.find(item => item.id === sourcePath[1] && item.organizationId === actor.organization.id);
+      if (!item) throw Object.assign(new Error('Source not found.'), { status: 404 });
       memory.sources = memory.sources.filter(item => item.id !== sourcePath[1]);
       memory.decisions = memory.decisions.filter(item => item.sourceId !== sourcePath[1]);
       memory.discoveries = memory.discoveries.filter(item => !item.sourceIds.includes(sourcePath[1]));
+      return item.attachment;
     });
+    if (attachment) await deleteAttachment(actor.organization.id, attachment.id).catch(error => console.error(`Attachment cleanup: ${error.message}`));
     return json(response, 200, { ok: true });
   }
   if (request.method === 'POST' && url.pathname === '/api/ask') {

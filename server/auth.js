@@ -69,6 +69,10 @@ export async function logout(request) {
   if (token) await change(state => { state.sessions = state.sessions.filter(item => item.hash !== createHash('sha256').update(token).digest('hex')); });
 }
 export async function listStaff(organizationId) { return (await read()).users.filter(item => item.organizationId === organizationId).map(publicUser); }
+export async function getStaffMember(organizationId, userId) {
+  const user = (await read()).users.find(item => item.organizationId === organizationId && item.id === userId);
+  return user ? publicUser(user) : null;
+}
 export async function addStaff(organizationId, { name, email, password }) {
   validateUser(name, email, password);
   const passwordHash = await hashPassword(password);

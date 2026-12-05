@@ -8,8 +8,8 @@
     "build": "vite build",
     "migrate:supabase": "node scripts/migrate-to-supabase.js",
     "start": "node server/index.js",
-    "check": "node --check server/index.js && node --check server/adaption.js && node --check server/memory.js && node --check server/auth.js && node --check server/google-meet.js && node --check server/google-drive.js && node --check server/state-store.js && node --check server/whatsapp.js && node --check scripts/migrate-to-supabase.js",
-    "test": "node tests/demo-data.test.js && node tests/google-meet.test.js && node tests/google-drive.test.js && node tests/whatsapp.test.js && node tests/supabase-store.test.js && node tests/api.test.js"
+    "check": "node --check server/index.js && node --check server/adaption.js && node --check server/memory.js && node --check server/auth.js && node --check server/google-meet.js && node --check server/google-drive.js && node --check server/state-store.js && node --check server/file-store.js && node --check server/whatsapp.js && node --check scripts/migrate-to-supabase.js",
+    "test": "node tests/demo-data.test.js && node tests/google-meet.test.js && node tests/google-drive.test.js && node tests/whatsapp.test.js && node tests/file-store.test.js && node tests/supabase-store.test.js && node tests/api.test.js"
   },
   "dependencies": {
     "pdfjs-dist": "^4.10.38",

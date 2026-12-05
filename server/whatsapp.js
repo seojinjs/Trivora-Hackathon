@@ -1,6 +1,7 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { answerFromEvidence } from './adaption.js';
-import { claimWhatsAppLink, clearLegacyWhatsAppToken, getWhatsApp, getWhatsAppByPhoneId, getWhatsAppLink, getWhatsAppLinkBySender, markWhatsAppMessage, setWhatsApp, unlinkWhatsAppSender, updateWhatsAppLink, whatsappOrganizationEligible } from './auth.js';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { answerFromEvidence, answerGeneralQuestion } from './adaption.js';
+import { claimWhatsAppLink, clearLegacyWhatsAppToken, getStaffMember, getWhatsApp, getWhatsAppByPhoneId, getWhatsAppLink, getWhatsAppLinkBySender, markWhatsAppMessage, setWhatsApp, unlinkWhatsAppSender, updateWhatsAppLink, whatsappOrganizationEligible } from './auth.js';
+import { deleteAttachment, putAttachment } from './file-store.js';
 import { readMemory, retrieve } from './memory.js';
 
 const apiVersion = () => /^v\d+\.\d+$/.test(process.env.WHATSAPP_GRAPH_VERSION || '') ? process.env.WHATSAPP_GRAPH_VERSION : 'v27.0';
@@ -12,6 +13,7 @@ const accessToken = () => process.env.WHATSAPP_ACCESS_TOKEN || '';
 const key = () => createHash('sha256').update(tokenSecret()).digest();
 const digest = value => createHmac('sha256', key()).update(value).digest('hex');
 const errorWithStatus = (message, status = 400) => Object.assign(new Error(message), { status });
+const maxMediaBytes = 10 * 1024 * 1024;
 
 export function whatsappConfigured() {
   return Boolean(appSecret() && process.env.WHATSAPP_VERIFY_TOKEN && tokenSecret().length >= 32 && /^\d{5,30}$/.test(phoneNumberId()) && accessToken().length >= 20);
@@ -97,52 +99,140 @@ async function sendText(connection, recipient, text) {
     messaging_product: 'whatsapp', recipient_type: 'individual', to: recipient, type: 'text', text: { preview_url: false, body: text.slice(0, 3900) }
   });
 }
+async function markRead(connection, messageId) {
+  await graphRequest(graphUrl(connection.phoneNumberId, '/messages'), accessToken(), 'POST', {
+    messaging_product: 'whatsapp', status: 'read', message_id: messageId
+  });
+}
 
-const recent = (sources, count = 3) => [...sources].sort((a, b) => b.date.localeCompare(a.date)).slice(0, count);
-async function replyToMessage(phoneNumberId, message) {
-  if (message.type !== 'text' || !/^\d{6,20}$/.test(message.from || '') || typeof message.text?.body !== 'string') return;
+async function downloadMedia(connection, mediaId) {
+  if (!/^\d{5,30}$/.test(mediaId || '')) throw new Error('Invalid WhatsApp media ID.');
+  const metadata = await graphRequest(`${graphUrl(mediaId)}?phone_number_id=${connection.phoneNumberId}`, accessToken());
+  const url = new URL(metadata.url);
+  if (url.protocol !== 'https:' || !['lookaside.fbsbx.com', 'graph.facebook.com'].includes(url.hostname)) throw new Error('WhatsApp returned an unexpected media host.');
+  if (Number(metadata.file_size) > maxMediaBytes) throw new Error('File exceeds the 10 MB WhatsApp import limit.');
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken()}` }, signal: AbortSignal.timeout(30000) });
+  if (!response.ok) throw new Error(`WhatsApp media download failed (${response.status}).`);
+  if (Number(response.headers.get('content-length')) > maxMediaBytes) throw new Error('File exceeds the 10 MB WhatsApp import limit.');
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('WhatsApp media download returned no content.');
+  const parts = []; let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxMediaBytes) { await reader.cancel(); throw new Error('File exceeds the 10 MB WhatsApp import limit.'); }
+    parts.push(value);
+  }
+  return { bytes: Buffer.concat(parts.map(part => Buffer.from(part))), mimeType: String(metadata.mime_type || response.headers.get('content-type') || 'application/octet-stream').split(';')[0].slice(0, 100) };
+}
+
+async function extractMediaText(bytes, name, mimeType) {
+  const lower = name.toLowerCase();
+  if (mimeType === 'application/pdf' || lower.endsWith('.pdf')) {
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: true }).promise;
+    try {
+      const pages = [];
+      for (let number = 1; number <= Math.min(pdf.numPages, 40); number++) {
+        const page = await pdf.getPage(number);
+        pages.push((await page.getTextContent()).items.map(item => item.str || '').join(' '));
+      }
+      return pages.join('\n\n').trim();
+    } finally { await pdf.destroy(); }
+  }
+  if (mimeType.startsWith('text/') || mimeType === 'application/json' || /\.(txt|md|markdown|csv|tsv|json)$/i.test(lower)) return new TextDecoder().decode(bytes).trim();
+  return null;
+}
+
+async function importMedia(connection, sender, member, message, saveSource) {
+  const media = message[message.type];
+  if (!media?.id || !saveSource) return;
+  const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'video/mp4': 'mp4', 'application/pdf': 'pdf' };
+  const fallback = `${message.type}-${new Date().toISOString().slice(0, 10)}.${extensions[media.mime_type] || 'bin'}`;
+  const name = String(media.filename || fallback).replace(/[\\/\x00-\x1f\x7f]/g, '_').slice(0, 160) || fallback;
+  const { bytes, mimeType } = await downloadMedia(connection, media.id);
+  const text = await extractMediaText(bytes, name, mimeType).catch(error => { console.error(`WhatsApp text extraction: ${error.message}`); return null; });
+  const fileId = randomUUID();
+  await putAttachment(connection.organizationId, fileId, bytes, mimeType);
+  try {
+    const saved = await saveSource({
+      organizationId: connection.organizationId, createdBy: member.id, channel: 'WhatsApp', externalId: `whatsapp:${message.id}`,
+      title: name, project: 'WhatsApp uploads', date: new Date().toISOString().slice(0, 10), type: message.type === 'document' ? 'WhatsApp file' : `WhatsApp ${message.type}`,
+      text: text?.slice(0, 300000) || `Attachment ${name} received from WhatsApp.`, indexed: Boolean(text && text.length >= 20),
+      attachment: { id: fileId, name, mimeType, size: bytes.length }
+    });
+    if (!saved) await deleteAttachment(connection.organizationId, fileId);
+    await sendText(connection, sender, saved ? `Saved “${name}” to Documents${text && text.length >= 20 ? ' and started analysis' : '. You can download it there; text analysis is unavailable for this file type'}. Uploaded by ${member.name}.` : `“${name}” was already added to Documents.`);
+  } catch (error) {
+    await deleteAttachment(connection.organizationId, fileId).catch(() => {});
+    throw error;
+  }
+}
+
+const recent = (sources, count = 3) => [...sources].sort((a, b) => String(b.uploadedAt || b.date || '').localeCompare(String(a.uploadedAt || a.date || ''))).slice(0, count);
+async function replyToMessage(phoneNumberId, message, saveSource) {
+  if (!/^\d{6,20}$/.test(message.from || '')) return;
   const connection = await getWhatsAppByPhoneId(phoneNumberId);
-  if (!connection || !await whatsappOrganizationEligible(connection.organizationId)) return;
+  if (!connection || !await whatsappOrganizationEligible(connection.organizationId)) { console.info('WhatsApp message ignored: Business number is not attached to this workspace.'); return; }
+  await markRead(connection, message.id).catch(error => console.error(`WhatsApp read receipt failed: ${error.message}`));
   const sender = message.from;
   const senderHash = digest(`${phoneNumberId}:${sender}`);
-  const body = message.text.body.trim().slice(0, 500);
+  const body = message.type === 'text' ? String(message.text?.body || '').trim().slice(0, 500) : '';
   const code = /^LINK\s+([A-F0-9]{5}-?[A-F0-9]{5})$/i.exec(body)?.[1]?.replace('-', '').toUpperCase();
   if (code) {
     const formatted = `${code.slice(0, 5)}-${code.slice(5)}`;
-    if (await claimWhatsAppLink(phoneNumberId, digest(formatted), senderHash)) await sendText(connection, sender, 'Your WhatsApp chat is linked to your KNOT staff account. Ask about your team documents, or send HELP.');
+    if (await claimWhatsAppLink(phoneNumberId, digest(formatted), senderHash)) {
+      console.info('WhatsApp staff number linked.');
+      await sendText(connection, sender, 'Your WhatsApp chat is linked to your KNOT staff account. Ask a question, send a file, or type /help.');
+    } else console.info('WhatsApp link code rejected: invalid, expired, or already used.');
     return;
   }
-  if (!await getWhatsAppLinkBySender(connection.organizationId, senderHash)) return;
-  if (/^UNLINK$/i.test(body)) {
+  const link = await getWhatsAppLinkBySender(connection.organizationId, senderHash);
+  if (!link) { console.info('WhatsApp message ignored: sender is not linked.'); return; }
+  const member = await getStaffMember(connection.organizationId, link.userId);
+  if (!member) { console.info('WhatsApp message ignored: staff account was removed.'); return; }
+  if (['document', 'image', 'audio', 'video'].includes(message.type)) {
+    try { await importMedia(connection, sender, member, message, saveSource); }
+    catch (error) { console.error(`WhatsApp file import failed: ${error.message}`); await sendText(connection, sender, `I could not save that file: ${error.message}`); }
+    return;
+  }
+  if (message.type !== 'text' || !body) return;
+  if (/^\/unlink$/i.test(body)) {
     await unlinkWhatsAppSender(phoneNumberId, senderHash);
     await sendText(connection, sender, 'Your WhatsApp chat is unlinked from KNOT.');
     return;
   }
-  if (/^HELP$/i.test(body)) {
-    await sendText(connection, sender, 'KNOT commands: ask a question about your team documents, RECENT for recent documents, DECISIONS for recorded decisions, or UNLINK to remove access.');
+  if (/^\/help$/i.test(body)) {
+    await sendText(connection, sender, 'Ask a question about your team documents, or send a file to add it.\n\n/recent — latest documents\n/decisions — recorded decisions\n/status — your link and document count\n/unlink — disconnect this chat');
     return;
   }
   const memory = await readMemory();
   const sources = memory.sources.filter(item => item.organizationId === connection.organizationId);
-  if (/^RECENT$/i.test(body)) {
+  if (/^\/(recent|files)$/i.test(body)) {
     const items = recent(sources);
-    await sendText(connection, sender, items.length ? `Recent documents:\n${items.map((item, index) => `${index + 1}. ${item.title}`).join('\n')}` : 'No documents have been added yet.');
+    await sendText(connection, sender, items.length ? `Recent documents:\n${items.map((item, index) => `${index + 1}. ${item.title} · ${item.uploadedBy || 'Team member'}`).join('\n')}` : 'No documents have been added yet.');
     return;
   }
-  if (/^DECISIONS$/i.test(body)) {
+  if (/^\/decisions$/i.test(body)) {
     const ids = new Set(sources.map(item => item.id));
     const items = recent(memory.decisions.filter(item => ids.has(item.sourceId)));
     await sendText(connection, sender, items.length ? `Recorded decisions:\n${items.map((item, index) => `${index + 1}. ${item.title}`).join('\n')}` : 'No decisions have been recorded yet.');
     return;
   }
-  if (body.length < 4) return;
+  if (/^\/status$/i.test(body)) { await sendText(connection, sender, `Linked as ${member.name}. ${sources.length} document${sources.length === 1 ? '' : 's'} in your workspace.`); return; }
+  if (body.startsWith('/')) { await sendText(connection, sender, 'Unknown command. Send /help to see the available commands.'); return; }
   const windowKey = `${phoneNumberId}:${senderHash}`;
   const window = questionWindows.get(windowKey);
   const now = Date.now();
   if (window && window.until > now && window.count >= 6) { await sendText(connection, sender, 'Please wait a minute before asking another question.'); return; }
   questionWindows.set(windowKey, window?.until > now ? { until: window.until, count: window.count + 1 } : { until: now + 60000, count: 1 });
   const hits = retrieve(body, sources.filter(item => item.status === 'ready'), { limit: 5 });
-  if (!hits.length) { await sendText(connection, sender, 'I could not find that in your team documents. Try a more specific question.'); return; }
+  if (!hits.length) {
+    try { await sendText(connection, sender, await answerGeneralQuestion(body)); }
+    catch (error) { console.error(`WhatsApp general answer failed: ${error.message}`); await sendText(connection, sender, 'I could not answer right now. Please try again shortly.'); }
+    return;
+  }
   try {
     const answer = await answerFromEvidence(body, hits);
     const sourcesText = answer.citations.length ? `\n\nSources: ${answer.citations.map(item => `[${item.marker}] ${item.sourceTitle}`).join('; ')}` : '';
@@ -153,8 +243,9 @@ async function replyToMessage(phoneNumberId, message) {
   }
 }
 
-export async function processWhatsAppWebhook(payload) {
+export async function processWhatsAppWebhook(payload, saveSource) {
   if (payload?.object !== 'whatsapp_business_account') return;
+  console.info('WhatsApp signed webhook received.');
   for (const entry of payload.entry || []) for (const change of entry.changes || []) {
     if (change.field !== 'messages') continue;
     const phoneNumberId = String(change.value?.metadata?.phone_number_id || '');
@@ -162,14 +253,15 @@ export async function processWhatsAppWebhook(payload) {
     for (const message of change.value?.messages || []) {
       if (!/^wamid\.[A-Za-z0-9_+=/.-]{10,250}$/.test(message.id || '')) continue;
       if (!await markWhatsAppMessage(digest(message.id))) continue;
-      await replyToMessage(phoneNumberId, message);
+      await replyToMessage(phoneNumberId, message, saveSource);
     }
   }
 }
 
-export async function handleWhatsAppWebhook(request, response, url) {
+export async function handleWhatsAppWebhook(request, response, url, saveSource) {
   if (request.method === 'GET') {
     const valid = whatsappConfigured() && url.searchParams.get('hub.mode') === 'subscribe' && safeEqual(url.searchParams.get('hub.verify_token') || '', process.env.WHATSAPP_VERIFY_TOKEN);
+    console.info(`WhatsApp webhook verification ${valid ? 'accepted' : 'rejected'}.`);
     response.writeHead(valid ? 200 : 403, { 'Content-Type': 'text/plain; charset=utf-8' });
     response.end(valid ? String(url.searchParams.get('hub.challenge') || '') : 'Forbidden');
     return;
@@ -182,10 +274,10 @@ export async function handleWhatsAppWebhook(request, response, url) {
     chunks.push(chunk);
   }
   const raw = Buffer.concat(chunks);
-  if (!verifyWhatsAppSignature(raw, request.headers['x-hub-signature-256'])) throw errorWithStatus('Invalid WhatsApp webhook signature.', 403);
+  if (!verifyWhatsAppSignature(raw, request.headers['x-hub-signature-256'])) { console.error('WhatsApp webhook signature rejected.'); throw errorWithStatus('Invalid WhatsApp webhook signature.', 403); }
   let payload;
   try { payload = JSON.parse(raw.toString('utf8')); } catch { throw errorWithStatus('Invalid WhatsApp webhook JSON.'); }
   response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
   response.end('EVENT_RECEIVED');
-  processWhatsAppWebhook(payload).catch(error => console.error(`WhatsApp webhook processing: ${error.message}`));
+  processWhatsAppWebhook(payload, saveSource).catch(error => console.error(`WhatsApp webhook processing: ${error.message}`));
 }

@@ -68,6 +68,14 @@ export async function answerFromEvidence(question, hits, history = []) {
   return { text: output, citations: cited.map(index => ({ sourceId: hits[index].source.id, sourceTitle: hits[index].source.title, excerpt: hits[index].text.slice(0, 500), marker: `S${index + 1}` })) };
 }
 
+export async function answerGeneralQuestion(question) {
+  return modelResponse({
+    instructions: 'You are KNOT in a WhatsApp chat. No relevant workspace document was found for this question. Give a concise, useful general answer. Never claim to know workspace-specific facts or cite documents you were not given. If the user asks about their team, say that no matching workspace source was found. Keep the answer under 140 words.',
+    input: `QUESTION: ${question}`,
+    maxOutputTokens: 450
+  });
+}
+
 export async function assessDiscovery(newSource, candidates) {
   if (!candidates.length) return null;
   const evidence = candidates.map((item, index) => `[C${index + 1}] ${item.source.title} | ${item.source.project}\n${item.text.slice(0, 750)}`).join('\n\n');

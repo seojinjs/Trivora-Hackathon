@@ -45,6 +45,8 @@ try {
   assert.equal(first.failedExports, 1);
   assert.equal(saved.length, 2);
   assert.equal(saved[0].organizationId, 'org-1');
+  assert.equal(saved[0].createdBy, 'user-1');
+  assert.equal(saved[0].channel, 'Google Meet');
   assert.match(saved[0].text, /review the launch checklist/);
   assert.equal((await syncGoogleMeet('org-1', 'user-1', seen, async source => saved.push(source))).imported, 0);
   const wider = new URL(authorizationUrl('org-1', 'user-1', true));

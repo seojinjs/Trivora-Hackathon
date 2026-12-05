@@ -200,6 +200,9 @@ input::placeholder, textarea::placeholder, :root[data-theme="dark"] input::place
 :root[data-theme] .answer-sources button,
 :root[data-theme] .radar-evidence strong { color: var(--ink); }
 :root[data-theme] .source-detail blockquote { border-left-color: var(--ink); }
+.source-download{display:inline-flex;align-items:center;min-height:34px;padding:8px 11px;margin:0 0 13px;border:1px solid var(--line);border-radius:7px;color:var(--ink);font-size:11px;font-weight:700;text-decoration:none;background:var(--surface-soft)}
+.source-download:hover{text-decoration:underline}
+:root[data-theme] .processing-status.unindexed{color:var(--muted)}
 :root[data-theme] .source-tools button:last-child { color: var(--ink); }
 :root[data-theme] .radar-actions button { background: var(--surface); border-color: var(--line); color: var(--ink); }
 :root[data-theme] .radar-actions button:hover { background: var(--surface-soft); }

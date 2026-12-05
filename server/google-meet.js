@@ -125,7 +125,7 @@ export async function syncGoogleMeet(organizationId, userId, existingKeys, saveS
         const entries = await pages(`${transcript.name}/entries`, 'transcriptEntries', token, 20);
         const text = entries.map(item => `[${item.startTime || conference.startTime}] ${item.participant || 'Speaker'}: ${item.text || ''}`).join('\n');
         if (text.trim().length < 20) { result.waitingForText++; continue; }
-        if (await saveSource({ organizationId, externalId: transcript.name, driveExternalId: driveKey, title: `Google Meet transcript · ${new Date(conference.startTime).toLocaleDateString('en-US')}`, project: 'Meetings', date: conference.startTime.slice(0, 10), type: 'Meeting notes', text: text.slice(0, 300000) }) !== false) result.imported++;
+        if (await saveSource({ organizationId, createdBy: userId, channel: 'Google Meet', externalId: transcript.name, driveExternalId: driveKey, title: `Google Meet transcript · ${new Date(conference.startTime).toLocaleDateString('en-US')}`, project: 'Meetings', date: conference.startTime.slice(0, 10), type: 'Meeting notes', text: text.slice(0, 300000) }) !== false) result.imported++;
         existingKeys.add(transcript.name); if (driveKey) existingKeys.add(driveKey);
       }
       const notes = await pages(`${conference.name}/smartNotes`, 'smartNotes', token, 2);
@@ -148,7 +148,7 @@ export async function syncGoogleMeet(organizationId, userId, existingKeys, saveS
           try {
             const text = await exportTranscript(token, file.id);
             if (text.trim().length < 20) { result.waitingForText++; continue; }
-            if (await saveSource({ organizationId, externalId: key, title: file.name, project: 'Meetings', date: (file.createdTime || file.modifiedTime || new Date().toISOString()).slice(0, 10), type: 'Meeting notes', text: text.slice(0, 300000) }) !== false) result.imported++;
+            if (await saveSource({ organizationId, createdBy: userId, channel: 'Google Meet', externalId: key, title: file.name, project: 'Meetings', date: (file.createdTime || file.modifiedTime || new Date().toISOString()).slice(0, 10), type: 'Meeting notes', text: text.slice(0, 300000) }) !== false) result.imported++;
             existingKeys.add(key);
           } catch (error) { result.failedExports++; result.driveError ||= error.message; }
         }

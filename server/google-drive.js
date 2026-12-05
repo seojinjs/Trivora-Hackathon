@@ -109,7 +109,7 @@ export async function importGoogleDriveFiles(organizationId, userId, fileIds, sa
       if (text.length < 20) throw driveError('No readable text found in this file.');
       if (text.length > 300000) throw driveError('Extracted text exceeds the 300 KB limit.');
       const type = file.mimeType === sheetMime ? 'Google Sheet' : file.mimeType === slidesMime ? 'Google Slides' : file.mimeType === documentMime ? 'Google Doc' : file.mimeType === 'application/pdf' ? 'PDF' : 'Drive file';
-      const saved = await saveSource({ organizationId, createdBy: userId, externalId: `drive:${id}`, title: String(file.name || 'Untitled Drive file').slice(0, 200), project: 'Drive imports', date: (file.modifiedTime || new Date().toISOString()).slice(0, 10), type, text });
+      const saved = await saveSource({ organizationId, createdBy: userId, channel: 'Google Drive', externalId: `drive:${id}`, title: String(file.name || 'Untitled Drive file').slice(0, 200), project: 'Drive imports', date: (file.modifiedTime || new Date().toISOString()).slice(0, 10), type, text });
       if (saved) result.imported++; else result.alreadyImported++;
     } catch (error) { result.failed.push({ id, error: error.message }); }
   }
