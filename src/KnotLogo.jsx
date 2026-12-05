@@ -2,7 +2,7 @@ import React from 'react';
 import './knot-logo.css';
 
 export default function KnotLogo({ variant = 'sidebar' }) {
-  return <div className={`knot-logo ${variant}`} aria-label="KNOT">
+  return <div className={`knot-logo knot-logo--${variant}`} aria-label="KNOT">
     <svg className="knot-logo-mark" width="48" height="48" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
       <rect width="48" height="48" rx="14" fill="#83dfbd"/>
       <rect x="8" y="15" width="23" height="14" rx="7" transform="rotate(-35 19.5 22)" fill="none" stroke="#123a38" strokeWidth="4.5"/>

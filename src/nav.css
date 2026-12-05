@@ -7,13 +7,7 @@
   scrollbar-width: thin;
   scrollbar-color: #3a5a58 transparent;
 }
-.sidebar > .brand {
-  flex: 0 0 64px;
-  min-height: 64px;
-  max-height: 64px;
-  padding: 0 10px 18px;
-  overflow: hidden;
-}
+.sidebar > .brand { flex: 0 0 auto; }
 .sidebar > .workspace-switch,
 .sidebar > .nav-label,
 .sidebar > .nav {
@@ -29,7 +23,7 @@
 .sidebar-scrim { display: none; }
 @media (max-height: 700px) {
   .sidebar { padding-top: 18px; }
-  .sidebar > .brand { flex-basis: 54px; min-height: 54px; max-height: 54px; padding-bottom: 12px; }
+  .sidebar > .brand { padding-bottom: 18px; }
   .sidebar > .workspace-switch { margin-bottom: 18px; }
   .sidebar > .nav-label-spaced { margin-top: 18px; }
   .sidebar-help { display: none; }

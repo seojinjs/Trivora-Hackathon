@@ -32,12 +32,13 @@ function App({ session, onLogout, theme, onToggleTheme }) {
   const [question, setQuestion] = useState(''), [chat, setChat] = useState([]), [asking, setAsking] = useState(false), [toast, setToast] = useState('');
   const [staff, setStaff] = useState([]), [meet, setMeet] = useState(null), [syncResult, setSyncResult] = useState(null), [workspaceBusy, setWorkspaceBusy] = useState(false), [workspaceError, setWorkspaceError] = useState('');
   const timer = useRef(null), chatEnd = useRef(null);
+  const alert = useCallback(text => { setToast(text); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(''), 4500); }, []);
   const refresh = useCallback(async () => { const [m, s] = await Promise.all([api('/memory'), api('/status')]); setMemory(m); setStatus(s); setLoading(false); }, []);
-  useEffect(() => { refresh().catch(error => { setToast(error.message); setLoading(false); }); const id = setInterval(() => refresh().catch(() => {}), 3000); return () => clearInterval(id); }, [refresh]);
+  useEffect(() => { refresh().catch(error => { alert(error.message); setLoading(false); }); const id = setInterval(() => refresh().catch(() => {}), 3000); return () => clearInterval(id); }, [refresh, alert]);
+  useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: 'smooth' }); }, [chat]);
   useEffect(() => { if (!sidebarOpen) return; const closeOnEscape = event => { if (event.key === 'Escape') setSidebarOpen(false); }; window.addEventListener('keydown', closeOnEscape); return () => window.removeEventListener('keydown', closeOnEscape); }, [sidebarOpen]);
-  useEffect(() => { api('/staff').then(result => setStaff(result.staff)).catch(() => {}); api('/google/status').then(setMeet).catch(() => {}); const params = new URLSearchParams(location.search); const notice = params.get('google') || params.get('meet'); if (notice) { setToast(notice === 'connected' ? 'Google connected. Drive and Meet are ready.' : notice); history.replaceState({}, '', location.pathname); } }, []);
-  const alert = text => { setToast(text); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(''), 4500); };
+  useEffect(() => { api('/staff').then(result => setStaff(result.staff)).catch(() => {}); api('/google/status').then(setMeet).catch(() => {}); const params = new URLSearchParams(location.search); const notice = params.get('google') || params.get('meet'); if (notice) { alert(notice === 'connected' ? 'Google connected. Drive and Meet are ready.' : notice); history.replaceState({}, '', location.pathname); } }, [alert]);
   const sources = useMemo(() => [...memory.sources].sort((a, b) => b.date.localeCompare(a.date)), [memory.sources]);
   const projects = useMemo(() => [...new Set(memory.sources.map(item => item.project))].sort(), [memory.sources]);
   const discoveries = memory.discoveries.filter(item => !item.dismissed);
