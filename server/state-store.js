@@ -11,8 +11,12 @@ export function supabaseEnabled() {
   const key = keyOf();
   if (!url && !key) return false;
   if (!url || !key) throw new Error('Set both SUPABASE_URL and SUPABASE_SECRET_KEY.');
-  const parsed = new URL(url);
-  if (parsed.protocol !== 'https:') throw new Error('SUPABASE_URL must use HTTPS.');
+  let parsed;
+  try { parsed = new URL(url); }
+  catch { throw new Error('SUPABASE_URL must be the HTTPS project API URL, such as https://project-ref.supabase.co.'); }
+  if (parsed.protocol !== 'https:' || parsed.port || parsed.pathname !== '/' || parsed.search || parsed.hash || parsed.username || parsed.password || parsed.hostname.includes('pooler')) {
+    throw new Error('SUPABASE_URL must be the HTTPS project API URL (https://project-ref.supabase.co), not a Postgres pooler address or connection string.');
+  }
   return true;
 }
 

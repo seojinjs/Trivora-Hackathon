@@ -39,6 +39,9 @@ globalThis.fetch = async (input, init = {}) => {
 let temp;
 try {
   const empty = () => ({ users: [] });
+  process.env.SUPABASE_URL = 'https://project.supabase.co.pooler.supabase.com:6543/postgres';
+  await assert.rejects(readState('auth', empty, 'unused'), /not a Postgres pooler address/);
+  process.env.SUPABASE_URL = 'https://knot-test.supabase.co';
   temp = await mkdtemp(path.join(os.tmpdir(), 'knot-supabase-test-'));
   const local = path.join(temp, 'auth.json');
   await writeFile(local, JSON.stringify({ users: [{ id: 'existing' }] }));
