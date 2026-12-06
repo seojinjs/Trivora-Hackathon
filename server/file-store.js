@@ -6,7 +6,7 @@ import { supabaseEnabled } from './state-store.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bucket = 'knot-attachments';
 const localRoot = () => process.env.KNOT_FILES_PATH || path.join(root, 'storage', 'files');
-let bucketReady = false;
+let bucketReadyPromise;
 const validId = value => /^[a-f0-9-]{36}$/.test(value || '');
 function fileKey(organizationId, fileId) {
   if (!validId(organizationId) || !validId(fileId)) throw new Error('Invalid attachment ID.');
@@ -21,14 +21,27 @@ async function storageError(response) {
   const body = await response.json().catch(() => ({}));
   throw new Error(`Attachment storage failed (${response.status}): ${String(body.message || body.error || response.status).slice(0, 140)}`);
 }
-async function ensureBucket() {
-  if (bucketReady) return;
+async function createOrVerifyBucket() {
   const response = await fetch(storageUrl('bucket'), {
     method: 'POST', headers: storageHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ id: bucket, name: bucket, public: false }), signal: AbortSignal.timeout(15000)
   });
-  if (!response.ok && response.status !== 409) await storageError(response);
-  bucketReady = true;
+  if (response.ok) return;
+  if (response.status === 400 || response.status === 409) {
+    const existing = await fetch(storageUrl(`bucket/${bucket}`), {
+      headers: storageHeaders(), signal: AbortSignal.timeout(15000)
+    });
+    if (existing.ok) {
+      const details = await existing.json();
+      if (details?.public === false) return;
+      throw new Error('Attachment bucket must be private. Set knot-attachments to private in Supabase Storage.');
+    }
+  }
+  await storageError(response);
+}
+function ensureBucket() {
+  if (!bucketReadyPromise) bucketReadyPromise = createOrVerifyBucket().catch(error => { bucketReadyPromise = null; throw error; });
+  return bucketReadyPromise;
 }
 
 export async function putAttachment(organizationId, fileId, bytes, mimeType = 'application/octet-stream') {
