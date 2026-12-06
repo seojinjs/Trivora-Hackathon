@@ -1,6 +1,23 @@
+# Dependencies and generated output
 node_modules/
 dist/
-.env
-.env.local
+coverage/
+.vite/
 .sites-checkout/
+
+# Local configuration and secrets (keep the public template)
+.env
+.env.*
+!.env.example
+
+# Local workspace data and generated presentation files
 storage/
+deliverables/
+
+# Logs and editor/OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
